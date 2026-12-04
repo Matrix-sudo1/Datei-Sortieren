@@ -28,6 +28,14 @@ try:
             for btn in (app.start_btn, app.intelligent_btn, app.reset_btn, app.vorschau_btn,
                         app.intelligent_sort_btn):
                 assert btn.winfo_ismapped() and btn.winfo_width() >= btn.winfo_reqwidth(), btn.cget("text")
+                assert btn.winfo_height() >= btn.winfo_reqheight(), btn.cget("text")
+                assert btn.winfo_rooty() + btn.winfo_height() <= (
+                    app.frame_sortieren.winfo_rooty() + app.frame_sortieren.winfo_height())
+            app.activity.start()
+            root.update()
+            assert app.activity.find_all()
+            app.activity.stop()
+            assert not app.activity.find_all()
             assert app.tabelle_canvas.winfo_height() > 75
             app._tabelle_leeren()
             app._preview_header(True)
