@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # ============================================
-#  Datei-Sortierer GUI v9.1.0
+#  Datei-Sortierer GUI v9.2.0
 #  NEU:
 #  - Drag & Drop (Ordner ins Fenster ziehen)
 #  - Dark / Light Theme Umschalter
@@ -20,50 +20,50 @@ _ANSI_RE = re.compile(r'\x1b\[[0-9;]*m')
 # ============================================
 THEMES = {
     "dark": {
-        "bg":         "#0d1117",
-        "card":       "#161b2e",
-        "card2":      "#1c2340",
-        "nav":        "#1a2035",
-        "tab_aktiv":  "#6c3fc5",
-        "akzent":     "#6c3fc5",
-        "akzent2":    "#2d6bbf",
-        "start":      "#e8435a",
-        "gruen":      "#2ecc71",
-        "gelb":       "#f39c12",
-        "rot":        "#e8435a",
-        "text":       "#e8eaf6",
-        "text_dim":   "#6b7280",
-        "border":     "#2a3050",
-        "tabelle_hd": "#1e2d4a",
-        "tabelle_z1": "#161b2e",
-        "tabelle_z2": "#1a2035",
-        "drop":       "#1a2240",
-        "drop_border":"#5a3db5",
-        "btn_text":   "#ffffff",
-        "scrollbar":  "#2a3050",
+        "bg": "#0d1723",
+        "card": "#142130",
+        "card2": "#1a2b3b",
+        "nav": "#112030",
+        "tab_aktiv": "#204452",
+        "akzent": "#13766f",
+        "akzent2": "#305881",
+        "start": "#08766c",
+        "gruen": "#65dcc1",
+        "gelb": "#f2c677",
+        "rot": "#ff888c",
+        "text": "#f1f6fa",
+        "text_dim": "#a5b9ca",
+        "border": "#2b4154",
+        "tabelle_hd": "#203346",
+        "tabelle_z1": "#152332",
+        "tabelle_z2": "#182939",
+        "drop": "#172f3b",
+        "drop_border": "#408e8c",
+        "btn_text": "#ffffff",
+        "scrollbar": "#384c60"
     },
     "light": {
-        "bg":         "#f0f2f8",
-        "card":       "#ffffff",
-        "card2":      "#f5f7ff",
-        "nav":        "#e8eaf6",
-        "tab_aktiv":  "#6c3fc5",
-        "akzent":     "#6c3fc5",
-        "akzent2":    "#2d6bbf",
-        "start":      "#e8435a",
-        "gruen":      "#27ae60",
-        "gelb":       "#e67e22",
-        "rot":        "#e8435a",
-        "text":       "#1a1a2e",
-        "text_dim":   "#6b7280",
-        "border":     "#d0d5e8",
-        "tabelle_hd": "#e0e5f5",
-        "tabelle_z1": "#ffffff",
-        "tabelle_z2": "#f5f7ff",
-        "drop":       "#eef0fc",
-        "drop_border":"#9b7fe8",
-        "btn_text":   "#ffffff",
-        "scrollbar":  "#d0d5e8",
+        "bg": "#edf2f6",
+        "card": "#ffffff",
+        "card2": "#f3f7fa",
+        "nav": "#e5edf3",
+        "tab_aktiv": "#c6ebe6",
+        "akzent": "#096e68",
+        "akzent2": "#345c85",
+        "start": "#067569",
+        "gruen": "#076955",
+        "gelb": "#885100",
+        "rot": "#b92036",
+        "text": "#152c40",
+        "text_dim": "#496076",
+        "border": "#cddbe4",
+        "tabelle_hd": "#e8eff5",
+        "tabelle_z1": "#fefefe",
+        "tabelle_z2": "#f6f9fc",
+        "drop": "#effaf8",
+        "drop_border": "#68ada5",
+        "btn_text": "#ffffff",
+        "scrollbar": "#b3c5d2"
     }
 }
 
@@ -71,8 +71,8 @@ FONT       = ("Segoe UI", 11)
 FONT_BOLD  = ("Segoe UI", 11, "bold")
 FONT_TITEL = ("Segoe UI", 20, "bold")
 FONT_KLEIN = ("Segoe UI", 9)
-FONT_TAB   = ("Segoe UI", 12, "bold")
-FONT_BTN   = ("Segoe UI", 12, "bold")
+FONT_TAB   = ("Segoe UI", 10, "bold")
+FONT_BTN   = ("Segoe UI", 10, "bold")
 
 KATEGORIEN_PYTHON = {
     "Bilder":        ["jpg","jpeg","png","gif","bmp","svg","webp","tiff","tif","ico","heic","raw","cr2","nef"],
@@ -128,9 +128,9 @@ def _parse_drop(data):
 class DateiSortiererApp:
     def __init__(self, root):
         self.root = root
-        self.root.title("Datei-Sortierer v9.1.0")
-        self.root.geometry("900x780")
-        self.root.minsize(800, 660)
+        self.root.title("Datei-Sortierer v9.2.0")
+        self.root.geometry("1160x770")
+        self.root.minsize(920, 640)
         self.root.resizable(True, True)
 
         # Zustand
@@ -214,169 +214,28 @@ class DateiSortiererApp:
     #  THEME
     # ------------------------------------------
     def _theme_umschalten(self):
+        previous = self._F
         self._theme_name = "light" if self._theme_name == "dark" else "dark"
         self._F = dict(THEMES[self._theme_name])
-        self._theme_anwenden()
+        colors = {value: self._F[key] for key, value in previous.items()}
 
-    def _theme_anwenden(self):
-        """Wendet das aktuelle Theme auf alle registrierten Widgets an."""
-        F = self._F
+        def refresh(widget):
+            for key in ("background", "foreground", "activebackground",
+                        "activeforeground", "highlightbackground", "selectcolor",
+                        "insertbackground", "buttonbackground", "disabledforeground"):
+                if key in widget.keys():
+                    color = str(widget.cget(key)).lower()
+                    if color in colors:
+                        widget.configure(**{key: colors[color]})
+            for child in widget.winfo_children():
+                refresh(child)
 
-        # Root
-        self.root.configure(bg=F["bg"])
-
-        # Registrierte Frames/Labels (bg + fg fuer Labels)
-        for widget, rolle in self._alle_widgets:
-            try:
-                bg = F.get(rolle, F["card"])
-                widget.configure(bg=bg)
-                if isinstance(widget, tk.Label):
-                    try: widget.configure(fg=F["text"])
-                    except tk.TclError: pass
-            except Exception:
-                pass
-
-        # Theme-Button
-        try:
-            lbl = "☀️  Light" if self._theme_name == "dark" else "🌙  Dark"
-            self.theme_btn.configure(text=lbl,
-                                      bg=F["nav"], fg=F["text_dim"],
-                                      activebackground=F["tab_aktiv"],
-                                      activeforeground=F["text"])
-        except Exception:
-            pass
-
-        # drop_zone + drop_label
-        try:
-            hat_ordner = bool(self.ordner_pfad.get())
-            rand = F["gruen"] if hat_ordner else F["drop_border"]
-            self.drop_zone.configure(bg=F["drop"], highlightbackground=rand)
-            self.drop_label.configure(bg=F["drop"],
-                                       fg=F["text"] if hat_ordner else F["text_dim"])
-        except Exception:
-            pass
-
-        # verlauf_text + Tag-Farben
-        try:
-            self.verlauf_text.configure(bg=F["card2"], fg=F["text"],
-                                         highlightbackground=F["border"])
-            self.verlauf_text.tag_config("gruen",  foreground=F["gruen"])
-            self.verlauf_text.tag_config("gelb",   foreground=F["gelb"])
-            self.verlauf_text.tag_config("rot",    foreground=F["rot"])
-            self.verlauf_text.tag_config("dim",    foreground=F["text_dim"])
-            self.verlauf_text.tag_config("header", foreground=F["akzent"])
-        except Exception:
-            pass
-
-        # Tab-Buttons (korrekt via _aktiver_tab)
-        try:
-            for k, btn in self.tab_buttons.items():
-                aktiv = (k == self._aktiver_tab)
-                btn.configure(bg=F["tab_aktiv"] if aktiv else F["nav"],
-                              fg=F["text"] if aktiv else F["text_dim"],
-                              activebackground=F["tab_aktiv"],
-                              activeforeground=F["text"])
-        except Exception:
-            pass
-
-        # Fix 5: Rahmenfarben (highlightbackground) fuer gerahmte Widgets
-        for attr in ("karte_rahmen", "tabelle_aussen_rahmen"):
-            w = getattr(self, attr, None)
-            if w:
-                try: w.configure(highlightbackground=F["border"])
-                except Exception: pass
-
-        # Fix 6: Checkbutton-Farben
-        for cb in getattr(self, "_checkbuttons", []):
-            try:
-                cb.configure(bg=F["card"], fg=F["text"],
-                              selectcolor=F["akzent"],
-                              activebackground=F["card"],
-                              activeforeground=F["text"])
-            except Exception: pass
-
-        # Fix 7: Vorschau-Tabelle Canvas + Zeilen
-        try:
-            self.tabelle_canvas.configure(bg=F["tabelle_z1"])
-            self.tabelle_frame.configure(bg=F["tabelle_z1"])
-            for idx, row in enumerate(self.tabelle_frame.winfo_children()):
-                if isinstance(row, tk.Label): continue
-                bg = F["tabelle_z1"] if idx % 2 == 0 else F["tabelle_z2"]
-                try:
-                    row.configure(bg=bg)
-                    for child in row.winfo_children():
-                        child.configure(bg=bg, fg=F["text"])
-                except Exception: pass
-        except Exception:
-            pass
-
-        # Fix 8: status_unten behaelt eigene Farbe (Gelb)
-        try:
-            self.status_unten.configure(fg=F["gelb"], bg=F["bg"])
-        except Exception:
-            pass
-
-        # status_text bg aktualisieren (fg bleibt wie zuletzt gesetzt)
-        try:
-            self.status_text.configure(bg=F["card"])
-        except Exception:
-            pass
-
-        # Bug 10: Statistiken mit neuen Theme-Farben neu rendern
-        if self._last_kat_count:
-            try: self._zeige_statistiken(self._last_kat_count)
-            except Exception: pass
-
-        # Bug 11: App-Titel Labels mit eigenen fg-Farben aktualisieren
-        for attr, fg_key in [("titel_icon_lbl", "gelb"),
-                              ("titel_name_lbl", "text"),
-                              ("titel_version_lbl", "text_dim")]:
-            w = getattr(self, attr, None)
-            if w:
-                try: w.configure(bg=F["card"], fg=F[fg_key])
-                except Exception: pass
-
-        # Bug G5: Unregistrierte Labels (Hintergrund-Updates)
-        for attr, bg_key, fg_key in [
-            ("_titelleiste_lbl",  "bg",         "text"),
-            ("_macos_titel_lbl",  "card",       "text_dim"),
-            ("_vorschau_lbl",     "card",       "text_dim"),
-            ("_bash_status_lbl",  "bg",         None),
-        ]:
-            w = getattr(self, attr, None)
-            if w:
-                try:
-                    kw = {"bg": F[bg_key]}
-                    if fg_key: kw["fg"] = F[fg_key]
-                    w.configure(**kw)
-                except Exception: pass
-
-        # Tabellen-Header Labels
-        try:
-            for child in self._tabellen_header.winfo_children():
-                child.configure(bg=F["tabelle_hd"], fg=F["text"])
-        except Exception: pass
-
-        # Bug G6: Spinboxen im Cronjob-Tab
-        for attr in ("stunden_spin", "minuten_spin"):
-            w = getattr(self, attr, None)
-            if w:
-                try: w.configure(bg=F["nav"], fg=F["text"],
-                                  buttonbackground=F["nav"],
-                                  insertbackground=F["text"])
-                except Exception: pass
-
-        for attr, bg_key, fg_key in [
-            ("undo_btn",           "akzent", "btn_text"),
-            ("log_btn",            "nav",    "text_dim"),
-            ("verlauf_leeren_btn", "nav",    "text_dim"),
-        ]:
-            w = getattr(self, attr, None)
-            if w:
-                try: w.configure(bg=F[bg_key], fg=F[fg_key],
-                                  activebackground=F["tab_aktiv"],
-                                  activeforeground=F["text"])
-                except Exception: pass
+        refresh(self.root)
+        self.theme_btn.configure(text="Heller Modus" if self._theme_name == "dark" else "Dunkler Modus")
+        self._tab_wechseln(self._aktiver_tab)
+        for tag in ("gruen", "rot", "gelb", "dim", "header"):
+            role = {"dim": "text_dim", "header": "akzent"}.get(tag, tag)
+            self.verlauf_text.tag_config(tag, foreground=self._F[role])
 
     def _reg(self, widget, rolle="card"):
         """Widget für Theme-Updates registrieren."""
@@ -389,13 +248,16 @@ class DateiSortiererApp:
     def _drop_setup(self):
         ok = setup_drag_drop(self.root, self._drop_empfangen)
         if ok:
-            self._drop_label_aktualisieren("📁  Ordner hier ablegen oder klicken")
+            self._drop_label_aktualisieren("Ordner hier ablegen oder auswählen")
         else:
-            self._drop_label_aktualisieren("📁  Klicken zum Ordner auswählen")
+            self._drop_label_aktualisieren("Zum Auswählen eines Ordners hier klicken")
 
     def _drop_empfangen(self, pfad):
+        if self.laeuft or self._vorschau_laeuft or self._intelligent_laeuft:
+            return
         pfad = pfad.strip()
         if os.path.isdir(pfad):
+            self._tabelle_reset_leer()
             self.ordner_pfad.set(pfad)
             kurz = pfad if len(pfad) < 55 else "..." + pfad[-52:]
             self._drop_label_aktualisieren(f"📁  {kurz}")
@@ -418,133 +280,60 @@ class DateiSortiererApp:
     # ------------------------------------------
     def _baue_ui(self):
         F = self._F
-        aussen = tk.Frame(self.root, bg=F["bg"], padx=20, pady=16)
-        aussen.pack(fill="both", expand=True)
-        self._reg(aussen, "bg")
-
-        self._baue_titelleiste(aussen)
-
-        karte = tk.Frame(aussen, bg=F["card"],
-                         highlightbackground=F["border"],
-                         highlightthickness=1)
-        karte.pack(fill="both", expand=True)
-        self._reg(karte, "card")
-        self.karte_rahmen = karte  # für highlightbackground im Theme-Wechsel
-
-        self._baue_macos_buttons(karte)
-        self._baue_app_titel(karte)
-        self._baue_tabs(karte)
-
-        self.tab_inhalt = tk.Frame(karte, bg=F["card"])
-        self.tab_inhalt.pack(fill="both", expand=True, padx=24, pady=(0, 16))
-        self._reg(self.tab_inhalt, "card")
-
-        self._baue_tab_sortieren()
-        self._baue_tab_statistiken()
-        self._baue_tab_verlauf()
-        self._baue_tab_cronjob()
-        self._baue_tab_config()
-        self._baue_tab_automation()
-        self._baue_tab_regeln()
-
-        self._tab_wechseln("sortieren")
-        self._baue_statusbar(aussen)
-
-    def _baue_titelleiste(self, parent):
-        F = self._F
-        leiste = tk.Frame(parent, bg=F["bg"], pady=6)
-        leiste.pack(fill="x")
-        self._reg(leiste, "bg")
-        self._titelleiste_lbl = tk.Label(leiste, text="🖥  DATEI-SORTIERER – GUI v9.1.0",
-                 font=("Segoe UI", 13, "bold"),
-                 bg=F["bg"], fg=F["text"])
-        self._titelleiste_lbl.pack(side="left")
-        # Theme-Button oben rechts
-        self.theme_btn = tk.Button(
-            leiste, text="☀️  Light",
-            font=FONT_KLEIN, bg=F["nav"], fg=F["text_dim"],
-            activebackground=F["tab_aktiv"], activeforeground=F["text"],
-            relief="flat", cursor="hand2", padx=10, pady=4,
-            command=self._theme_umschalten)
-        self.theme_btn.pack(side="right")
-
-    def _baue_macos_buttons(self, parent):
-        F = self._F
-        leiste = tk.Frame(parent, bg=F["card"], pady=10, padx=16)
-        leiste.pack(fill="x")
-        self._reg(leiste, "card")
-        for farbe, cmd in [("#e8435a", self._beenden),
-                            ("#f39c12", lambda: None),
-                            ("#2ecc71", lambda: None)]:
-            tk.Button(leiste, text="", width=2, bg=farbe,
-                      activebackground=farbe, relief="flat",
-                      cursor="hand2", command=cmd, bd=0).pack(side="left", padx=3)
-        self._macos_titel_lbl = tk.Label(leiste, text="📁 Datei-Sortierer v9.1.0",
-                 font=FONT, bg=F["card"], fg=F["text_dim"])
-        self._macos_titel_lbl.pack(side="left", padx=12)
-
-    def _baue_app_titel(self, parent):
-        F = self._F
-        r = tk.Frame(parent, bg=F["card"], pady=12)
-        r.pack(fill="x", padx=24)
-        self._reg(r, "card")
-        self.titel_icon_lbl = tk.Label(r, text="📁", font=("Segoe UI Emoji", 26),
-                 bg=F["card"], fg=F["gelb"])
-        self.titel_icon_lbl.pack(side="left")
-        self.titel_name_lbl = tk.Label(r, text=" Datei-Sortierer",
-                 font=FONT_TITEL, bg=F["card"], fg=F["text"])
-        self.titel_name_lbl.pack(side="left")
-        self.titel_version_lbl = tk.Label(r, text="  v9.1.0", font=("Segoe UI", 13),
-                 bg=F["card"], fg=F["text_dim"])
-        self.titel_version_lbl.pack(side="left", pady=4)
-
-    def _baue_tabs(self, parent):
-        F = self._F
-        self.tab_rahmen = tk.Frame(parent, bg=F["card"], padx=24)
-        self.tab_rahmen.pack(fill="x", pady=(0, 4))
-        self._reg(self.tab_rahmen, "card")
+        self.root.configure(bg=F["bg"])
+        side = tk.Frame(self.root, bg=F["nav"], padx=12, pady=20)
+        side.pack(side="left", fill="y")
+        tk.Label(side, text="Datei-Sortierer", font=("Segoe UI", 15, "bold"),
+                 bg=F["nav"], fg=F["text"]).pack(anchor="w", padx=8)
+        tk.Label(side, text="Version 9.2.0", font=FONT_KLEIN,
+                 bg=F["nav"], fg=F["text_dim"]).pack(anchor="w", padx=9, pady=(0, 18))
+        self.theme_btn = tk.Button(side, text="Heller Modus", font=FONT_TAB, width=17,
+                                   bg=F["card2"], fg=F["text"], relief="flat", bd=0,
+                                   cursor="hand2", pady=9, command=self._theme_umschalten)
+        self.theme_btn.pack(side="bottom", fill="x")
         self.tab_buttons = {}
-        tabs = [("sortieren",   "🗂  Sortieren"),
-                ("statistiken", "📊  Statistiken"),
-                ("verlauf",     "🕐  Verlauf"),
-                ("cronjob",     "⏰  Geplant"),
-                ("config",      "⚙  Konfiguration"),
-                ("automation", "🤖  Automation"),
-                ("regeln", "🧠  Lernregeln")]
-        for key, label in tabs:
-            btn = tk.Button(
-                self.tab_rahmen, text=label, font=FONT_TAB,
-                bg=F["nav"], fg=F["text_dim"],
-                activebackground=F["tab_aktiv"], activeforeground=F["text"],
-                relief="flat", cursor="hand2", padx=18, pady=10,
-                command=lambda k=key: self._tab_wechseln(k))
-            btn.pack(side="left", padx=(0, 5))
+        pages = [("sortieren", "Sortieren"), ("verlauf", "Verlauf"),
+                 ("statistiken", "Statistiken"), ("regeln", "Lernregeln"),
+                 ("automation", "Automation"), ("cronjob", "Zeitplan"),
+                 ("config", "Konfiguration")]
+        for index, (key, title) in enumerate(pages, 1):
+            if index in (1, 4):
+                tk.Label(side, text="ARBEITSBEREICH" if index == 1 else "EINSTELLUNGEN",
+                         font=("Segoe UI", 8, "bold"), bg=F["nav"],
+                         fg=F["text_dim"]).pack(anchor="w", padx=9, pady=(15, 6))
+            btn = tk.Button(side, text=title, anchor="w", font=FONT_TAB,
+                            bg=F["nav"], fg=F["text_dim"], activebackground=F["tab_aktiv"],
+                            activeforeground=F["text"], padx=13, pady=10, relief="flat",
+                            bd=0, cursor="hand2", command=lambda k=key: self._tab_wechseln(k))
+            btn.pack(fill="x", pady=2)
             self.tab_buttons[key] = btn
+            self.root.bind(f"<Control-Key-{index}>", lambda e, k=key: self._tab_wechseln(k))
+        self.root.bind("<Control-o>", lambda e: self._ordner_waehlen())
+        self.root.bind("<F5>", lambda e: self._refresh_preview())
+        main = tk.Frame(self.root, bg=F["bg"], padx=18, pady=12)
+        main.pack(side="left", fill="both", expand=True)
+        self._baue_statusbar(main)
+        self.tab_inhalt = tk.Frame(main, bg=F["card"], padx=18, pady=14,
+                                   highlightthickness=1, highlightbackground=F["border"])
+        self.tab_inhalt.pack(fill="both", expand=True)
+        for key, _ in pages:
+            getattr(self, "_baue_tab_" + key)()
+        self._tab_wechseln("sortieren")
+
+    def _refresh_preview(self):
+        if self._aktiver_tab == "sortieren" and not self.laeuft:
+            self._vorschau_laden()
 
     def _tab_wechseln(self, key):
-        F = self._F
         self._aktiver_tab = key
-        try:
-            for k, btn in self.tab_buttons.items():
-                btn.configure(
-                    bg=F["tab_aktiv"] if k == key else F["nav"],
-                    fg=F["text"] if k == key else F["text_dim"])
-            for frame in [self.frame_sortieren, self.frame_statistiken,
-                          self.frame_verlauf, self.frame_cronjob, self.frame_config, self.frame_automation]:
-                frame.pack_forget()
-            {"sortieren":   self.frame_sortieren,
-             "statistiken": self.frame_statistiken,
-             "verlauf":     self.frame_verlauf,
-             "cronjob":     self.frame_cronjob,
-             "config":      self.frame_config,
-             "automation": self.frame_automation,
-             "regeln": self.frame_regeln}[key].pack(fill="both", expand=True)
-        except tk.TclError:
-            pass
+        F = self._F
+        for name, btn in self.tab_buttons.items():
+            active = name == key
+            btn.configure(bg=F["tab_aktiv" if active else "nav"],
+                          fg=F["text" if active else "text_dim"])
+            getattr(self, "frame_" + name).pack_forget()
+        getattr(self, "frame_" + key).pack(fill="both", expand=True)
 
-    # ------------------------------------------
-    #  TAB: LERNREGELN
-    # ------------------------------------------
     def _baue_tab_regeln(self):
         F = self._F
         self.frame_regeln = tk.Frame(self.tab_inhalt, bg=F["card"])
@@ -560,7 +349,7 @@ class DateiSortiererApp:
         tk.Label(self.frame_regeln,
                  text="Explizite Regeln haben Vorrang vor der normalen Klassifizierung. Deaktivierte Regeln bleiben gespeichert.",
                  font=FONT, bg=F["card"], fg=F["text_dim"], anchor="w",
-                 wraplength=760, justify="left").pack(fill="x", pady=(0, 10))
+                 wraplength=670, justify="left").pack(fill="x", pady=(0, 10))
         self.regeln_frame = tk.Frame(self.frame_regeln, bg=F["card2"])
         self.regeln_frame.pack(fill="both", expand=True)
         self._reg(self.regeln_frame, "card2")
@@ -649,17 +438,25 @@ class DateiSortiererApp:
         self.frame_sortieren = tk.Frame(self.tab_inhalt, bg=F["card"])
         self._reg(self.frame_sortieren, "card")
 
+        head = tk.Frame(self.frame_sortieren, bg=F["card"])
+        head.pack(fill="x", pady=(0, 6))
+        tk.Label(head, text="Dateien sortieren", font=FONT_TITEL,
+                 bg=F["card"], fg=F["text"]).pack(side="left")
+        tk.Button(head, text="Ordner wählen   Ctrl+O", font=FONT_TAB,
+                  bg=F["tab_aktiv"], fg=F["text"], relief="flat", bd=0,
+                  padx=14, pady=8, cursor="hand2", command=self._ordner_waehlen).pack(side="right")
         # Drop-Zone
         self.drop_zone = tk.Frame(
             self.frame_sortieren, bg=F["drop"],
             highlightbackground=F["drop_border"],
-            highlightthickness=2, cursor="hand2")
+            highlightthickness=1, cursor="hand2")
         self.drop_zone.pack(fill="x", pady=(8, 12))
         self.drop_label = tk.Label(
             self.drop_zone,
-            text="📁  Ordner hier ablegen oder klicken",
-            font=("Segoe UI", 13), bg=F["drop"], fg=F["text_dim"], pady=26)
-        self.drop_label.pack()
+            text="Ordner hier ablegen oder auswählen",
+            font=("Segoe UI", 13), bg=F["drop"], fg=F["text_dim"], pady=14)
+        self.drop_label.pack(fill="x")
+        self.drop_label.bind("<Configure>", lambda e: self.drop_label.configure(wraplength=max(100, e.width - 20)))
         for w in [self.drop_zone, self.drop_label]:
             w.bind("<Button-1>", lambda e: self._ordner_waehlen())
             w.bind("<Enter>",    lambda e: self._drop_hover(True))
@@ -669,13 +466,13 @@ class DateiSortiererApp:
         opt = tk.Frame(self.frame_sortieren, bg=F["card"])
         opt.pack(fill="x", pady=(0, 10))
         self._reg(opt, "card")
-        self._checkbox(opt, "📋  Kopieren", self.kopieren_var).pack(side="left", padx=(0,20))
-        self._checkbox(opt, "🔄  Unterordner", self.unterordner_var).pack(side="left", padx=(0,20))
-        self._checkbox(opt, "🔔  Benachrichtigen", self.notify_var).pack(side="left", padx=(0,20))
-        self._checkbox(opt, "📄  HTML-Bericht", self.bericht_var).pack(side="left")
+        self._checkbox(opt, "Kopieren", self.kopieren_var).pack(side="left", padx=(0,20))
+        self._checkbox(opt, "Unterordner", self.unterordner_var).pack(side="left", padx=(0,20))
+        self._checkbox(opt, "Benachrichtigen", self.notify_var).pack(side="left", padx=(0,20))
+        self._checkbox(opt, "HTML-Bericht", self.bericht_var).pack(side="left")
 
         # Vorschau-Tabelle
-        self._vorschau_lbl = tk.Label(self.frame_sortieren, text="VORSCHAU",
+        self._vorschau_lbl = tk.Label(self.frame_sortieren, text="DATEIVORSCHAU",
                  font=("Segoe UI", 9, "bold"),
                  bg=F["card"], fg=F["text_dim"])
         self._vorschau_lbl.pack(anchor="w", pady=(0, 4))
@@ -687,11 +484,8 @@ class DateiSortiererApp:
         tabelle_aussen.pack(fill="both", expand=True)
 
         self._tabellen_header = tk.Frame(tabelle_aussen, bg=F["tabelle_hd"])
-        self._tabellen_header.pack(fill="x")
-        for text, breite in [("Dateiname", 28), ("Kategorie", 18), ("Ziel", 20)]:
-            tk.Label(self._tabellen_header, text=text, font=FONT_BOLD,
-                     bg=F["tabelle_hd"], fg=F["text"],
-                     width=breite, anchor="w", padx=12, pady=8).pack(side="left")
+        self._tabellen_header.pack(fill="x", padx=(0, 17))
+        self._preview_header(False)
 
         c_rahmen = tk.Frame(tabelle_aussen, bg=F["tabelle_z1"])
         c_rahmen.pack(fill="both", expand=True)
@@ -714,53 +508,55 @@ class DateiSortiererApp:
             text="Wähle einen Ordner aus, um zu beginnen.",
             font=FONT, bg=F["card"], fg=F["gruen"], pady=8, anchor="w")
         self.status_text.pack(fill="x")
+        self.status_text.bind("<Configure>", lambda e: self.status_text.configure(wraplength=max(100, e.width - 10)))
 
         btn_leiste = tk.Frame(self.frame_sortieren, bg=F["card"])
         btn_leiste.pack(fill="x", pady=(4, 0))
         self._reg(btn_leiste, "card")
 
         self.vorschau_btn = tk.Button(
-            btn_leiste, text="🔍  Vorschau",
+            btn_leiste, text="Vorschau",
             font=FONT_BTN, bg=F["akzent2"], fg=F["btn_text"],
             activebackground="#1a4a8a", activeforeground=F["btn_text"],
             relief="flat", cursor="hand2", pady=12,
             command=self._vorschau_laden)
         self.vorschau_btn.pack(side="left", fill="x", expand=True, padx=(0,6))
         self.intelligent_btn = tk.Button(
-            btn_leiste, text="🧠  Intelligent",
+            btn_leiste, text="Analysieren",
             font=FONT_BTN, bg=F["akzent"], fg=F["btn_text"],
-            activebackground="#5530a0", activeforeground=F["btn_text"],
+            activebackground="#075e57", activeforeground=F["btn_text"],
             relief="flat", cursor="hand2", pady=12,
             command=self._intelligent_vorschau)
         self.intelligent_btn.pack(side="left", fill="x", expand=True, padx=(0,6))
         self.intelligent_sort_btn = tk.Button(
-            btn_leiste, text="🧠  Intelligent sortieren",
-            font=FONT_BTN, bg=F["start"], fg=F["btn_text"],
-            activebackground="#c0392b", activeforeground=F["btn_text"],
+            btn_leiste, text="Auswahl sortieren",
+            font=FONT_BTN, bg=F["akzent2"], fg=F["btn_text"],
+            activebackground="#075e57", activeforeground=F["btn_text"],
             relief="flat", cursor="hand2", pady=12,
             command=self._intelligent_sortieren)
+        self.intelligent_sort_btn.configure(state="disabled")
         self.intelligent_sort_btn.pack(side="left", fill="x", expand=True, padx=(0,6))
 
         self.start_btn = tk.Button(
-            btn_leiste, text="🚀  Sortieren starten",
+            btn_leiste, text="Alle sortieren",
             font=FONT_BTN, bg=F["start"], fg=F["btn_text"],
-            activebackground="#c0392b", activeforeground=F["btn_text"],
+            activebackground="#075e57", activeforeground=F["btn_text"],
             relief="flat", cursor="hand2", pady=12,
             command=self._sortieren_starten)
         self.start_btn.pack(side="left", fill="x", expand=True, padx=(0,6))
 
         self.reset_btn = tk.Button(
-            btn_leiste, text="🗑  Reset",
+            btn_leiste, text="Zurücksetzen",
             font=FONT_BTN, bg=F["nav"], fg=F["text_dim"],
             activebackground=F["border"], activeforeground=F["text"],
-            relief="flat", cursor="hand2", pady=12, width=9,
+            relief="flat", cursor="hand2", pady=10, width=12,
             command=self._reset)
         self.reset_btn.pack(side="left")
 
         self.abbruch_btn = tk.Button(
             btn_leiste, text="⬛  Abbrechen",
             font=FONT_BTN, bg=F["rot"], fg=F["btn_text"],
-            activebackground="#c0392b", activeforeground=F["btn_text"],
+            activebackground="#075e57", activeforeground=F["btn_text"],
             relief="flat", cursor="hand2", pady=12,
             command=self._abbrechen)
 
@@ -774,6 +570,11 @@ class DateiSortiererApp:
 
     def _tabelle_leeren(self):
         try:
+            self._intelligent_rows = []
+            if hasattr(self, "intelligent_sort_btn"):
+                self.intelligent_sort_btn.configure(state="disabled")
+            self._preview_header(False)
+            self.tabelle_canvas.yview_moveto(0)
             for w in self.tabelle_frame.winfo_children(): w.destroy()
         except tk.TclError: pass
 
@@ -781,21 +582,37 @@ class DateiSortiererApp:
         self._tabelle_leeren()
         try:
             tk.Label(self.tabelle_frame,
-                     text="Ordner auswählen oder Vorschau laden...",
+                     text="Hier erscheinen Dateiname, Kategorie und Zielordner.",
                      font=FONT, bg=self._F["tabelle_z1"],
                      fg=self._F["text_dim"], pady=28).pack()
         except tk.TclError: pass
 
-    def _tabelle_zeile(self, dateiname, kategorie, ziel, i):
+    def _preview_header(self, smart):
         F = self._F
-        try:
-            bg = F["tabelle_z1"] if i % 2 == 0 else F["tabelle_z2"]
-            zeile = tk.Frame(self.tabelle_frame, bg=bg)
-            zeile.pack(fill="x")
-            for text, breite in [(dateiname, 28), (kategorie, 18), (ziel, 20)]:
-                tk.Label(zeile, text=text, font=FONT, bg=bg, fg=F["text"],
-                         width=breite, anchor="w", padx=12, pady=6).pack(side="left")
-        except tk.TclError: pass
+        for child in self._tabellen_header.winfo_children():
+            child.destroy()
+        labels = ("Auswahl und Datei", "Kategorie", "Bewertung und Regel") if smart else ("Dateiname", "Kategorie", "Zielordner")
+        self._columns(self._tabellen_header, labels, F["tabelle_hd"], FONT_BOLD)
+
+    def _columns(self, frame, values, bg, font):
+        for i, (value, weight) in enumerate(zip(values, (36, 23, 41))):
+            frame.columnconfigure(i, weight=weight, uniform="files")
+            label = tk.Label(frame, text=value, font=font, bg=bg, fg=self._F["text"],
+                             width=1, anchor="w", justify="left", padx=10, pady=8)
+            label.grid(row=0, column=i, sticky="ew")
+            label.bind("<Configure>", lambda e: e.widget.configure(wraplength=max(50, e.width - 22)))
+            label.bind("<MouseWheel>", self._wheel)
+
+    def _wheel(self, event):
+        if self.tabelle_canvas.yview() != (0.0, 1.0):
+            self.tabelle_canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
+
+    def _tabelle_zeile(self, dateiname, kategorie, ziel, i):
+        bg = self._F["tabelle_z2" if i % 2 else "tabelle_z1"]
+        row = tk.Frame(self.tabelle_frame, bg=bg)
+        row.pack(fill="x")
+        folder = str(Path(ziel).parent)
+        self._columns(row, (dateiname, kategorie, folder), bg, FONT)
 
     def _drop_hover(self, aktiv):
         F = self._F
@@ -825,17 +642,19 @@ class DateiSortiererApp:
         F = self._F
         try:
             zustand = "disabled" if sperren else "normal"
-            for attr in ["vorschau_btn","start_btn","reset_btn","undo_btn","log_btn"]:
+            for attr in ["vorschau_btn","intelligent_btn","start_btn","reset_btn","undo_btn","log_btn"]:
                 btn = getattr(self, attr, None)
                 if btn:
                     try: btn.configure(state=zustand)
                     except tk.TclError: pass
+            self.intelligent_sort_btn.configure(state="normal" if not sperren and any(
+                row["decision"] != "leave" for row in self._intelligent_rows) else "disabled")
             if sperren:
                 self.start_btn.configure(text="⏳  Läuft...")
                 if self.aktiver_proc:
                     self.abbruch_btn.pack(side="left", fill="x", expand=True, padx=(6,0))
             else:
-                self.start_btn.configure(text="🚀  Sortieren starten")
+                self.start_btn.configure(text="Alle sortieren")
                 try: self.abbruch_btn.pack_forget()
                 except tk.TclError: pass
         except tk.TclError: pass
@@ -937,7 +756,7 @@ class DateiSortiererApp:
                            ("header", F["akzent"])]:
             self.verlauf_text.tag_config(tag, foreground=farbe)
 
-        self._verlauf_schreiben("── Datei-Sortierer GUI v9.1.0 bereit ──\n", "header")
+        self._verlauf_schreiben("── Datei-Sortierer GUI v9.2.0 bereit ──\n", "header")
         self._verlauf_schreiben("Warte auf Aktion...\n\n", "dim")
 
     _LOG_MAX_ZEILEN = 2000
@@ -1212,7 +1031,7 @@ class DateiSortiererApp:
         tk.Label(zeile1, text="Uhr  (täglich)", font=FONT,
                  bg=F["card2"], fg=F["text_dim"]).pack(side="left")
 
-        zeile2 = tk.Frame(uhrzeit_rahmen, bg=F["card2"], pady=(0,16), padx=24)
+        zeile2 = tk.Frame(uhrzeit_rahmen, bg=F["card2"], pady=8, padx=24)
         zeile2.pack(fill="x")
         self._reg(zeile2, "card2")
         tk.Label(zeile2, text="📁  Ordner:", font=FONT_BOLD,
@@ -1239,7 +1058,7 @@ class DateiSortiererApp:
 
         tk.Button(cron_btns, text="🗑  Alle entfernen",
                   font=FONT_BTN, bg=F["rot"], fg=F["btn_text"],
-                  activebackground="#c0392b", activeforeground=F["btn_text"],
+                  activebackground="#075e57", activeforeground=F["btn_text"],
                   relief="flat", cursor="hand2", pady=12,
                   command=self._cronjob_entfernen).pack(side="left", fill="x", expand=True)
 
@@ -1326,21 +1145,21 @@ class DateiSortiererApp:
     def _baue_statusbar(self, parent):
         F = self._F
         bar = tk.Frame(parent, bg=F["bg"], pady=8)
-        bar.pack(fill="x")
+        bar.pack(side="bottom", fill="x")
         self._reg(bar, "bg")
         self.status_unten = tk.Label(
-            bar, text="Bereit · Ordner auswählen oder hierher ziehen",
+            bar, text="Bereit",
             font=FONT_KLEIN, bg=F["bg"], fg=F["gelb"])
         self.activity = ttk.Progressbar(bar, mode="indeterminate", length=110)
         self.activity.pack(side="right", padx=8)
         self.status_unten.pack(side="left")
         self._reg(self.status_unten, "bg")
         bash_ok = self.bash_pfad is not None
-        self._bash_status_lbl = tk.Label(bar, text=f"bash: {'✅' if bash_ok else '❌'}",
+        self._bash_status_lbl = tk.Label(bar, text="Bash bereit" if bash_ok else "Bash fehlt",
                  font=FONT_KLEIN, bg=F["bg"],
                  fg=F["gruen"] if bash_ok else F["rot"], padx=8)
         self._bash_status_lbl.pack(side="right")
-        tk.Label(bar, text="GUI v9.1.0",
+        tk.Label(bar, text="F5   Vorschau",
                  font=FONT_KLEIN, bg=F["bg"], fg=F["text_dim"], padx=8).pack(side="right")
 
     # ------------------------------------------
@@ -1366,7 +1185,7 @@ class DateiSortiererApp:
             self._ordner_waehlen(); return
         if self.laeuft: return
         with self._vorschau_lock:
-            if self._vorschau_laeuft: return
+            if self._vorschau_laeuft or self._intelligent_laeuft: return
             self._vorschau_laeuft = True
 
         pfad = self.ordner_pfad.get()
@@ -1437,12 +1256,13 @@ class DateiSortiererApp:
         if not self.ordner_pfad.get():
             self._ordner_waehlen()
             return
-        if self.laeuft or self._intelligent_laeuft:
+        if self.laeuft or self._intelligent_laeuft or self._vorschau_laeuft:
             return
         pfad = self.ordner_pfad.get()
         if not os.path.isdir(pfad):
             messagebox.showerror("Fehler", f"Ordner nicht gefunden:\n{pfad}")
             return
+        self._intelligent_plan_hash = None
         self._intelligent_laeuft = True
         self.intelligent_btn.configure(state="disabled")
         self.status_text.configure(text="🧠  Analysiere Dateien intelligent...", fg=self._F["gelb"])
@@ -1509,7 +1329,10 @@ class DateiSortiererApp:
                                  fg=self._F["text_dim"], pady=20).pack()
                         self.status_text.configure(text="ℹ️  Keine analysierbaren Dateien.", fg=self._F["text_dim"])
                     else:
+                        self._preview_header(True)
                         self._intelligent_rows = rows
+                        if any(row["decision"] != "leave" for row in rows):
+                            self.intelligent_sort_btn.configure(state="normal")
                         for i, row in enumerate(rows):
                             self._intelligent_zeile(row, i)
                         auto_count = sum(1 for r in rows if r["decision"] == "auto")
@@ -1531,7 +1354,7 @@ class DateiSortiererApp:
         if not pfad:
             self._ordner_waehlen()
             return
-        if self.laeuft or self._intelligent_laeuft:
+        if self.laeuft or self._intelligent_laeuft or self._vorschau_laeuft:
             return
         if not os.path.isdir(pfad):
             messagebox.showerror("Fehler", f"Ordner nicht gefunden:\n{pfad}")
@@ -1629,20 +1452,28 @@ class DateiSortiererApp:
                     command=lambda r=row: r.__setitem__("selected", bool(r["var"].get())),
                     bg=bg, fg=F["text"], selectcolor=F["akzent"],
                     activebackground=bg, activeforeground=F["text"], width=2)
-            cb.pack(side="left", padx=(6, 2))
-            self._checkbuttons.append(cb)
-            for text, breite in [
-                (row["name"], 22), (row["category"], 16), (row["confidence"], 10),
-                (row["label"], 20), (row["reason"], 42)
-            ]:
-                tk.Label(zeile, text=text, font=FONT, bg=bg, fg=F["text"],
-                         width=breite, anchor="w", padx=8, pady=6).pack(side="left")
+            for col, weight in enumerate((36, 23, 41)):
+                zeile.columnconfigure(col, weight=weight, uniform="files")
+            cb.configure(text=row["name"], font=FONT, anchor="w", justify="left", width=1)
+            cb.grid(row=0, column=0, sticky="ew", padx=6, pady=6)
+            category = tk.Label(zeile, text=row["category"], bg=bg, fg=F["text"],
+                                font=FONT, width=1, anchor="w", justify="left")
+            category.grid(row=0, column=1, sticky="ew", padx=10)
+            detail = tk.Label(zeile, text=f'{row["confidence"]} · {row["label"]}', bg=bg,
+                              fg=F["text"], font=FONT_TAB, width=1, anchor="w")
+            detail.grid(row=0, column=2, sticky="ew", padx=10)
+            reason = tk.Label(zeile, text=row["reason"], bg=bg, fg=F["text_dim"],
+                              font=FONT_KLEIN, width=1, anchor="w", justify="left")
+            reason.grid(row=1, column=0, columnspan=2, sticky="ew", padx=12, pady=(0, 8))
+            for cell in (cb, category, detail, reason):
+                cell.bind("<Configure>", lambda e: e.widget.configure(wraplength=max(40, e.width - 30)))
+                cell.bind("<MouseWheel>", self._wheel)
             if decision != "leave":
-                tk.Button(
-                    zeile, text="Als Regel übernehmen", font=FONT_KLEIN,
-                    bg=F["akzent2"], fg=F["btn_text"], relief="flat",
-                    command=lambda r=row: self._learning_rule_uebernehmen(r)
-                ).pack(side="right", padx=6, pady=4)
+                tk.Button(zeile, text="Als Regel übernehmen", font=FONT_KLEIN,
+                          bg=F["akzent2"], fg=F["btn_text"], relief="flat",
+                          command=lambda r=row: self._learning_rule_uebernehmen(r)
+                          ).grid(row=1, column=2, sticky="w", padx=10, pady=(0, 8))
+
         except tk.TclError:
             pass
 
@@ -1676,7 +1507,7 @@ class DateiSortiererApp:
         try:
             self.ordner_pfad.set("")
             self.drop_label.configure(
-                text="📁  Ordner hier ablegen oder klicken", fg=self._F["text_dim"])
+                text="Ordner hier ablegen oder auswählen", fg=self._F["text_dim"])
             self.drop_zone.configure(
                 highlightbackground=self._F["drop_border"], bg=self._F["drop"])
             self.drop_label.configure(bg=self._F["drop"])
