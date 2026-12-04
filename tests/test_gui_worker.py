@@ -7,6 +7,12 @@ from unittest.mock import Mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+# Headless Linux runners may omit Tk. The test exercises the real worker,
+# subprocess, API and filesystem with mocked widgets in both environments.
+try:
+    import tkinter
+except ModuleNotFoundError:
+    sys.modules["tkinter"] = Mock()
 from gui import DateiSortiererApp
 
 app = Mock()
