@@ -1,6 +1,8 @@
 # 📂 Datei-Sortierer
 
-Der Datei-Sortierer **v9.2.0** ordnet Dateien per Bash, JSON-API oder Tkinter-Oberfläche. Die intelligente Sortierung verwendet nachvollziehbare Regeln.
+Der Datei-Sortierer **v9.2.1** ordnet Dateien per Bash, JSON-API oder Tkinter-Oberfläche. Die intelligente Sortierung verwendet nachvollziehbare Regeln.
+
+In Version 9.2.1 bleibt die Aktionsleiste auch bei 920 × 640 Pixeln sichtbar. Die Vorschau passt ihre Höhe an. Eine schmale animierte Linie zeigt laufende API-Aktionen an und verschwindet im Leerlauf.
 
 ## Oberfläche 9.2.0
 
