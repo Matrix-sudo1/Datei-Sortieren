@@ -1,6 +1,6 @@
 #!/bin/bash
 # ============================================
-#  Datei-Sortierer v8.7
+#  Datei-Sortierer v9.1.0
 #  Optimierungen gegenüber v7.0:
 #  - $(basename) → ${f##*/}  (84x schneller)
 #  - $(tr lower) → ${v,,}    (47x schneller)
@@ -119,7 +119,7 @@ in_papierkorb() {
   local DATEI="$1"
   if [ "$OS_TYP" = "macos" ]; then
     mkdir -p "$HOME/.Trash"
-    mv -- "$DATEI" "$HOME/.Trash/" 2>/dev/null && return 0
+    mv -n -- "$DATEI" "$HOME/.Trash/" 2>/dev/null && [ ! -e "$DATEI" ] && return 0
   elif command -v gio &>/dev/null; then
     gio trash -- "$DATEI" 2>/dev/null && return 0
   elif command -v trash-put &>/dev/null; then
@@ -127,7 +127,7 @@ in_papierkorb() {
   fi
   local TRASH_DIR="$HOME/.local/share/Trash/files"
   mkdir -p "$TRASH_DIR"
-  mv -- "$DATEI" "$TRASH_DIR/" 2>/dev/null && return 0
+  mv -n -- "$DATEI" "$TRASH_DIR/" 2>/dev/null && [ ! -e "$DATEI" ] && return 0
   return 1
 }
 
@@ -137,14 +137,14 @@ in_papierkorb() {
 hilfe() {
   echo -e "${CYAN}"
   echo "╔══════════════════════════════════════════════╗"
-  echo "║         Datei-Sortierer v8.7                 ║"
+  echo "║         Datei-Sortierer v9.1.0                 ║"
   echo "╚══════════════════════════════════════════════╝"
   echo -e "${RESET}"
   echo "Verwendung:  ./datei_sortieren.sh [ORDNER] [OPTIONEN]"
   echo ""
   echo "Basis:"
   echo "  --dry-run           Vorschau (nichts wird verschoben)
-  --json              Maschinenlesbare NDJSON-Ereignisse (v8.7)"
+  --json              Maschinenlesbare NDJSON-Ereignisse (v9.1.0)"
   echo "  --kopieren          Dateien kopieren statt verschieben"
   echo "  --unterordner       Dateien in Unterordnern einbeziehen"
   echo "  --undo              Letzte Sortierung rueckgaengig machen"
@@ -485,8 +485,24 @@ journal_lesen_pfad() {
 }
 
 journal_commit() {
-  local LOGDATEI="$1" PENDING="${LOGDATEI}.pending"
+  local LOGDATEI="$1" PENDING="$1.pending" i
   [ -f "$PENDING" ] || return 0
+  if [ ! -s "$PENDING" ]; then
+    rm -f -- "$PENDING"
+    return
+  fi
+  journal_validieren "$PENDING" || return 1
+  for i in {1..9}; do
+    [ ! -L "$LOGDATEI.undo.$i" ] && [ ! -d "$LOGDATEI.undo.$i" ] || return 1
+  done
+  if [ -s "$LOGDATEI" ]; then
+    for i in {8..1}; do
+      if [ -f "$LOGDATEI.undo.$i" ]; then
+        mv -f -- "$LOGDATEI.undo.$i" "$LOGDATEI.undo.$((i+1))" || return 1
+      fi
+    done
+    cp -- "$LOGDATEI" "$LOGDATEI.undo.1" || return 1
+  fi
   mv -f -- "$PENDING" "$LOGDATEI"
 }
 
@@ -560,7 +576,7 @@ bericht_schreiben() {
   <div class="card"><div class="num lila">$GESAMT</div><div class="lbl">Gesamt</div></div>
 </div>
 <div class="section"><h2>📊 Kategorien</h2>$KAT_HTML</div>
-<div class="meta">Start: $BERICHT_START &nbsp;|&nbsp; Ende: $ENDE &nbsp;|&nbsp; v8.2</div>
+<div class="meta">Start: $BERICHT_START &nbsp;|&nbsp; Ende: $ENDE &nbsp;|&nbsp; v9.1.0</div>
 </body></html>
 HTMLEOF
 
@@ -572,6 +588,17 @@ HTMLEOF
 # ============================================
 # Verhindert, dass ein bereits vorhandener Symlink als automatisch
 # erzeugter Zielordner verwendet wird.
+ordner_anlegen() {
+  local dir="$1" parent
+  [ ! -L "$dir" ] || return 1
+  [ -d "$dir" ] && return 0
+  parent=${dir%/*}
+  if [[ -n $parent && $parent != "$dir" && ! -d $parent ]]; then
+    ordner_anlegen "$parent" || return 1
+  fi
+  mkdir -- "$dir" || { [ -d "$dir" ] && [ ! -L "$dir" ]; }
+}
+
 zielordner_sicher() {
   local ORDNER="$1"
   local KOMPONENTE
@@ -664,7 +691,7 @@ sortiere_datei() {
         json_event "move" source "$DATEI" status "error" message "source changed during operation"
         return 3
       }
-      mkdir -p "$ZIELORDNER" 2>/dev/null || { echo -e "${ROT}Fehler mkdir: $ZIELORDNER${RESET}"; return 3; }
+      ordner_anlegen "$ZIELORDNER" 2>/dev/null || { echo -e "${ROT}Fehler mkdir: $ZIELORDNER${RESET}"; return 3; }
       if $KOPIEREN; then
         cp -- "$DATEI" "$ZIELDATEI" 2>/dev/null
       else
@@ -719,7 +746,7 @@ sortiere_datei() {
         json_event "move" source "$DATEI" status "error" message "source changed during operation"
         return 3
       }
-      mkdir -p "$ZIELORDNER" 2>/dev/null || { echo -e "${ROT}Fehler mkdir: $ZIELORDNER${RESET}"; return 3; }
+      ordner_anlegen "$ZIELORDNER" 2>/dev/null || { echo -e "${ROT}Fehler mkdir: $ZIELORDNER${RESET}"; return 3; }
       if $KOPIEREN; then
         cp -- "$DATEI" "$ZIELDATEI" 2>/dev/null
       else
@@ -762,7 +789,7 @@ sortiere_datei() {
       json_event "move" source "$DATEI" status "error" message "source changed during operation"
       return 3
     }
-    mkdir -p "$ZIELORDNER" 2>/dev/null || return 3
+    ordner_anlegen "$ZIELORDNER" 2>/dev/null || return 3
     if $KOPIEREN; then
       cp -- "$DATEI" "$ZIELDATEI" 2>/dev/null
     else
@@ -811,7 +838,8 @@ sortiere_ordner() {
       echo -e "${GELB}Bitte zuerst --undo ausfuehren oder das Pending-Journal sichern.${RESET}" >&2
       return 1
     fi
-    : > "${LOGDATEI}.pending" 2>/dev/null || echo -e "${GELB}Warnung: Kein Schreibrecht fuer Journal.${RESET}"
+    [ ! -L "$LOGDATEI" ] && [ ! -L "$LOGDATEI.pending" ] && [ ! -d "$LOGDATEI" ] || return 1
+    : > "$LOGDATEI.pending" || return 1
   fi
   echo "--------------------------------------------"
 
@@ -881,7 +909,6 @@ sortiere_ordner() {
 
   echo "--------------------------------------------"
   if $DRYRUN; then
-    rm -f "${LOGDATEI}.pending"
     echo -e "${BLAU}Vorschau: $VERSCHOBEN sortiert, $SONSTIGES Sonstiges, $IGNORIERT ignoriert.${RESET}"
   else
     echo -e "${GRUEN}Fertig! $VERSCHOBEN sortiert, $SONSTIGES Sonstiges, $IGNORIERT ignoriert.${RESET}"
@@ -1068,31 +1095,38 @@ if $DUPLIKATE; then
   echo -e "╚══════════════════════════════════════════════╝${RESET}"
   echo -e "${CYAN}Suche in: $ZIEL${RESET}"; echo "--------------------------------------------"
 
-  if ! command -v md5sum &>/dev/null; then
-    command -v md5 &>/dev/null && md5sum() { md5 -r "$@"; } \
-      || { echo -e "${ROT}md5sum nicht gefunden.${RESET}"; exit 1; }
+  if command -v sha256sum >/dev/null; then
+    digest() { sha256sum < "$1"; }
+  elif command -v shasum >/dev/null; then
+    digest() { shasum -a 256 < "$1"; }
+  else
+    echo "SHA-256 nicht verfügbar." >&2
+    exit 1
   fi
-
   [ -t 0 ] && READ_TIMEOUT=30 || READ_TIMEOUT=5
-  # PATCH M2: Null-Byte als Separator – kommt nie in Dateinamen vor,
-  # verhindert Bruch durch | in Dateinamen
   declare -A HASH_MAP
-
+  declare -a PATHS NEXT
   while IFS= read -r -d '' DATEI; do
-    [ "${DATEI##*/}" = ".sortier_log.txt" ] && continue
-    HASH=$(md5sum "$DATEI" 2>/dev/null | awk '{print $1}')
-    [ -z "$HASH" ] && continue
-    if [ -n "${HASH_MAP[$HASH]+x}" ]; then
-      HASH_MAP[$HASH]="${HASH_MAP[$HASH]}"$'\x00'"$DATEI"
-    else
-      HASH_MAP[$HASH]="$DATEI"
-    fi
-  done < <(find "$ZIEL" -type f -print0 2>/dev/null)
+    [[ "${DATEI##*/}" == .sortier_log.txt* ]] && continue
+    HASH=$(digest "$DATEI") || continue
+    HASH=${HASH%% *}
+    [[ $HASH =~ ^[0-9a-fA-F]{64}$ ]] || continue
+    idx=${#PATHS[@]}
+    PATHS[idx]="$DATEI"
+    NEXT[idx]=${HASH_MAP[$HASH]:--1}
+    HASH_MAP[$HASH]=$idx
+  done < <(find "$ZIEL" -type d \( -name .datei-sortierer -o -path "$ZIEL/Duplikate" \) -prune -o -type f -print0 2>/dev/null)
 
   DUPLIKAT_GRUPPEN=0
   for HASH in "${!HASH_MAP[@]}"; do
-    # PATCH M2: Lesen mit Null-Byte statt IFS='|'
-    IFS=$'\x00' read -r -d '' -a DATEIEN <<< "${HASH_MAP[$HASH]}"$'\x00'
+    DATEIEN=()
+    for ((idx=HASH_MAP[$HASH]; idx>=0; idx=NEXT[idx])); do
+      DATEIEN+=("${PATHS[idx]}")
+    done
+    # Das zuerst gefundene Original behalten.
+    for ((i=0,j=${#DATEIEN[@]}-1;i<j;i++,j--)); do
+      tmp=${DATEIEN[i]}; DATEIEN[i]=${DATEIEN[j]}; DATEIEN[j]=$tmp
+    done
     [ ${#DATEIEN[@]} -le 1 ] && continue
     DUPLIKAT_GRUPPEN=$((DUPLIKAT_GRUPPEN+1))
     GROESSE=$(du -h "${DATEIEN[0]}" 2>/dev/null | awk '{print $1}')
@@ -1103,33 +1137,31 @@ if $DUPLIKATE; then
         || echo -e "  ${GELB}[DUPLIKAT] ${DATEIEN[$i]}${RESET}"
     done
     echo -e "${CYAN}[1] Papierkorb  [2] Endgueltig loeschen  [3] nach 'Duplikate/'  [4] Ueberspringen${RESET}"
-    WAHL=""; read -r -t "$READ_TIMEOUT" WAHL || WAHL="4"; [ -z "$WAHL" ] && WAHL="4"
+    $DRYRUN && continue
+    WAHL=""
+    read -r -t "$READ_TIMEOUT" WAHL || WAHL=4
     case $WAHL in
-      1) for i in "${!DATEIEN[@]}"; do
-           [ $i -eq 0 ] && continue
-           if in_papierkorb "${DATEIEN[$i]}"; then
-             echo -e "${GELB}Papierkorb: ${DATEIEN[$i]##*/}${RESET}"
-           else
-             echo -e "${ROT}Fehler Papierkorb: ${DATEIEN[$i]}${RESET}"
-           fi
-         done ;;
-      2) echo -e "${ROT}Sicher? Endgueltig loeschen! [j/N]${RESET}"
-         BESTAETIGUNG=""; read -r -t 10 BESTAETIGUNG || BESTAETIGUNG="n"
-         if [[ "$BESTAETIGUNG" =~ ^[jJyY]$ ]]; then
-           for i in "${!DATEIEN[@]}"; do
-             [ $i -gt 0 ] && rm -- "${DATEIEN[$i]}" 2>/dev/null \
-               && echo -e "${ROT}Geloescht: ${DATEIEN[$i]##*/}${RESET}" \
-               || echo -e "${ROT}Fehler: ${DATEIEN[$i]}${RESET}"
-           done
-         else echo -e "${BLAU}Abgebrochen.${RESET}"; fi ;;
-      3) mkdir -p "$ZIEL/Duplikate" 2>/dev/null
-         for i in "${!DATEIEN[@]}"; do
-           [ $i -gt 0 ] && mv -- "${DATEIEN[$i]}" "$ZIEL/Duplikate/" 2>/dev/null \
-             && echo -e "${GELB}Verschoben: ${DATEIEN[$i]##*/}${RESET}" \
-             || echo -e "${ROT}Fehler: ${DATEIEN[$i]}${RESET}"
-         done ;;
-      *) echo -e "${BLAU}Uebersprungen.${RESET}" ;;
+      2) read -r -t 10 -p "Endgueltig loeschen? [j/N] " BESTAETIGUNG || continue
+         [[ "$BESTAETIGUNG" =~ ^[jJyY]$ ]] || continue ;;
+      3) ordner_anlegen "$ZIEL/Duplikate" || continue ;;
+      1) ;;
+      *) continue ;;
     esac
+    for ((i=1;i<${#DATEIEN[@]};i++)); do
+      original=${DATEIEN[0]}
+      file=${DATEIEN[i]}
+      if [[ ! -f $original || -L $original || ! -f $file || -L $file ]] || ! cmp -s -- "$original" "$file"; then
+        printf 'Geändert oder nicht lesbar: %s\n' "$file" >&2
+        continue
+      fi
+      case $WAHL in
+        1) in_papierkorb "$file" ;;
+        2) rm -- "$file" ;;
+        3) dest="$ZIEL/Duplikate/${file##*/}"
+           while [[ -e $dest || -L $dest ]]; do dest="$ZIEL/Duplikate/$(unique_suffix)_${file##*/}"; done
+           mv -n -- "$file" "$dest" && [ ! -e "$file" ] ;;
+      esac && printf 'Verarbeitet: %s\n' "$file" || printf 'Fehler: %s\n' "$file" >&2
+    done
     echo "--------------------------------------------"
   done
   [ $DUPLIKAT_GRUPPEN -eq 0 ] \
@@ -1187,6 +1219,7 @@ if $UNDO; then
   cp -- "$LOGDATEI" "$TMP_LOG" 2>/dev/null || { rm -f "$TMP_LOG"; echo -e "${ROT}Log konnte nicht gelesen werden.${RESET}"; exit 1; }
 
   WIEDERHERGESTELLT=0; FEHLER_UNDO=0
+  declare -A RESTORED=()
   mapfile -d '' -t JOURNAL_FIELDS < "$TMP_LOG"
   for ((J=0; J+2<${#JOURNAL_FIELDS[@]}; J+=3)); do
     QUELLE="${JOURNAL_FIELDS[$J]}"
@@ -1213,7 +1246,8 @@ if $UNDO; then
       json_event "undo" source "$QUELLE" destination "$ZIEL_DATEI" status "error" message "source path is symlink"
       FEHLER_UNDO=$((FEHLER_UNDO+1)); continue
     fi
-    if mv -- "$ZIEL_DATEI" "$QUELLE" 2>/dev/null; then
+    if mv -n -- "$ZIEL_DATEI" "$QUELLE" 2>/dev/null && [ ! -e "$ZIEL_DATEI" ]; then
+      RESTORED[$J]=1
       echo -e "${GRUEN}Wiederhergestellt: ${QUELLE##*/}${RESET}"
       json_event "undo" source "$QUELLE" destination "$ZIEL_DATEI" status "ok"
       WIEDERHERGESTELLT=$((WIEDERHERGESTELLT+1))
@@ -1226,13 +1260,29 @@ if $UNDO; then
 
   rm -f "$TMP_LOG"
   if [ "$FEHLER_UNDO" -eq 0 ]; then
-    find "$ZIEL" -mindepth 1 -type d -empty -delete 2>/dev/null
-    rm -f "$JOURNAL_BASIS" "${JOURNAL_BASIS}.pending"
+    rm -f -- "$LOGDATEI" || exit 1
+    if [ "$LOGDATEI" = "$JOURNAL_BASIS" ]; then
+      prev="$JOURNAL_BASIS"
+      for i in {1..9}; do
+        next="$JOURNAL_BASIS.undo.$i"
+        [ -f "$next" ] && [ ! -L "$next" ] || break
+        mv -- "$next" "$prev" || exit 1
+        prev="$next"
+      done
+    fi
     echo -e "${GRUEN}Undo abgeschlossen: $WIEDERHERGESTELLT wiederhergestellt.${RESET}"
     exit 0
   fi
 
-  echo -e "${GELB}Undo unvollstaendig: $WIEDERHERGESTELLT wiederhergestellt, $FEHLER_UNDO Fehler. Journal bleibt erhalten.${RESET}"
+  if [ "$WIEDERHERGESTELLT" -gt 0 ]; then
+    rest=$(mktemp "$LOGDATEI.retry.XXXXXX") || exit 1
+    for ((J=0; J+2<${#JOURNAL_FIELDS[@]}; J+=3)); do
+      [[ ${RESTORED[$J]:-} == 1 ]] && continue
+      printf '%s\0' "${JOURNAL_FIELDS[@]:J:3}" >> "$rest" || exit 1
+    done
+    mv -f -- "$rest" "$LOGDATEI" || exit 1
+  fi
+  echo -e "${GELB}Undo unvollstaendig: $WIEDERHERGESTELLT wiederhergestellt, $FEHLER_UNDO Fehler. Offene Eintraege bleiben erhalten.${RESET}"
   exit 1
 fi
 

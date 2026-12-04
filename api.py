@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stable JSON adapter for Datei-Sortierer v9.0.
+"""Stable JSON adapter for Datei-Sortierer v9.1.0.
 
 The Bash script remains the single source of truth for sorting behaviour.
 This module exposes structured JSON for GUI and automation clients.
@@ -448,7 +448,7 @@ def intelligent_plan_hash(results: list[dict]) -> str:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = JsonArgumentParser(description="JSON API for Datei-Sortierer v9.0")
+    parser = JsonArgumentParser(description="JSON API for Datei-Sortierer v9.1.0")
     sub = parser.add_subparsers(dest="command", required=True)
 
     intelligent = sub.add_parser("intelligent-preview", help="deterministic intelligent classification preview")
