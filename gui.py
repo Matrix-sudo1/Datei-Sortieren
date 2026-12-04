@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # ============================================
-#  Datei-Sortierer GUI v9.0
+#  Datei-Sortierer GUI v9.1.0
 #  NEU:
 #  - Drag & Drop (Ordner ins Fenster ziehen)
 #  - Dark / Light Theme Umschalter
@@ -8,7 +8,7 @@
 # ============================================
 
 import tkinter as tk
-from tkinter import filedialog, messagebox, simpledialog
+from tkinter import filedialog, messagebox, simpledialog, ttk
 import subprocess, threading, os, shutil, platform, re, json, sys
 from pathlib import Path
 
@@ -128,7 +128,7 @@ def _parse_drop(data):
 class DateiSortiererApp:
     def __init__(self, root):
         self.root = root
-        self.root.title("Datei-Sortierer v9.0")
+        self.root.title("Datei-Sortierer v9.1.0")
         self.root.geometry("900x780")
         self.root.minsize(800, 660)
         self.root.resizable(True, True)
@@ -455,7 +455,7 @@ class DateiSortiererApp:
         leiste = tk.Frame(parent, bg=F["bg"], pady=6)
         leiste.pack(fill="x")
         self._reg(leiste, "bg")
-        self._titelleiste_lbl = tk.Label(leiste, text="🖥  DATEI-SORTIERER – GUI v8.1",
+        self._titelleiste_lbl = tk.Label(leiste, text="🖥  DATEI-SORTIERER – GUI v9.1.0",
                  font=("Segoe UI", 13, "bold"),
                  bg=F["bg"], fg=F["text"])
         self._titelleiste_lbl.pack(side="left")
@@ -479,7 +479,7 @@ class DateiSortiererApp:
             tk.Button(leiste, text="", width=2, bg=farbe,
                       activebackground=farbe, relief="flat",
                       cursor="hand2", command=cmd, bd=0).pack(side="left", padx=3)
-        self._macos_titel_lbl = tk.Label(leiste, text="📁 Datei-Sortierer v8.1",
+        self._macos_titel_lbl = tk.Label(leiste, text="📁 Datei-Sortierer v9.1.0",
                  font=FONT, bg=F["card"], fg=F["text_dim"])
         self._macos_titel_lbl.pack(side="left", padx=12)
 
@@ -494,7 +494,7 @@ class DateiSortiererApp:
         self.titel_name_lbl = tk.Label(r, text=" Datei-Sortierer",
                  font=FONT_TITEL, bg=F["card"], fg=F["text"])
         self.titel_name_lbl.pack(side="left")
-        self.titel_version_lbl = tk.Label(r, text="  v9.0", font=("Segoe UI", 13),
+        self.titel_version_lbl = tk.Label(r, text="  v9.1.0", font=("Segoe UI", 13),
                  bg=F["card"], fg=F["text_dim"])
         self.titel_version_lbl.pack(side="left", pady=4)
 
@@ -832,7 +832,8 @@ class DateiSortiererApp:
                     except tk.TclError: pass
             if sperren:
                 self.start_btn.configure(text="⏳  Läuft...")
-                self.abbruch_btn.pack(side="left", fill="x", expand=True, padx=(6,0))
+                if self.aktiver_proc:
+                    self.abbruch_btn.pack(side="left", fill="x", expand=True, padx=(6,0))
             else:
                 self.start_btn.configure(text="🚀  Sortieren starten")
                 try: self.abbruch_btn.pack_forget()
@@ -936,7 +937,7 @@ class DateiSortiererApp:
                            ("header", F["akzent"])]:
             self.verlauf_text.tag_config(tag, foreground=farbe)
 
-        self._verlauf_schreiben("── Datei-Sortierer GUI v8.1 bereit ──\n", "header")
+        self._verlauf_schreiben("── Datei-Sortierer GUI v9.1.0 bereit ──\n", "header")
         self._verlauf_schreiben("Warte auf Aktion...\n\n", "dim")
 
     _LOG_MAX_ZEILEN = 2000
@@ -1328,8 +1329,10 @@ class DateiSortiererApp:
         bar.pack(fill="x")
         self._reg(bar, "bg")
         self.status_unten = tk.Label(
-            bar, text="GUI v8.2 – Engine/API  |  Drag & Drop  |  Dark/Light  |  Cronjob",
+            bar, text="Bereit · Ordner auswählen oder hierher ziehen",
             font=FONT_KLEIN, bg=F["bg"], fg=F["gelb"])
+        self.activity = ttk.Progressbar(bar, mode="indeterminate", length=110)
+        self.activity.pack(side="right", padx=8)
         self.status_unten.pack(side="left")
         self._reg(self.status_unten, "bg")
         bash_ok = self.bash_pfad is not None
@@ -1337,7 +1340,7 @@ class DateiSortiererApp:
                  font=FONT_KLEIN, bg=F["bg"],
                  fg=F["gruen"] if bash_ok else F["rot"], padx=8)
         self._bash_status_lbl.pack(side="right")
-        tk.Label(bar, text="GUI v8.5",
+        tk.Label(bar, text="GUI v9.1.0",
                  font=FONT_KLEIN, bg=F["bg"], fg=F["text_dim"], padx=8).pack(side="right")
 
     # ------------------------------------------
@@ -1705,6 +1708,8 @@ class DateiSortiererApp:
         if self.laeuft: return
         self.laeuft = True
         self._buttons_sperren(True)
+        self.activity.start(12)
+        self.status_unten.configure(text=f"{label} läuft …")
         self._nach(self._verlauf_schreiben, f"\n── {label} (JSON API) ──\n", "header")
 
         def _t():
@@ -1729,15 +1734,14 @@ class DateiSortiererApp:
                     else:
                         line = event_type
                     status = event.get("status", "")
-                    tag = ("gruen" if status in {"ok", "success"} or event_type in {"move", "undo", "summary"}
-                           else "rot" if status == "error" or event_type == "error"
-                           else None)
+                    tag = ("rot" if status in {"error", "conflict"} or event_type == "error"
+                           else "gruen" if status in {"ok", "success"} else None)
                     self._nach(self._verlauf_schreiben, f"  {line}\n", tag)
                     if event_type == "automation" and hasattr(self, "automation_status_lbl"):
                         status_value = event.get("status", "unknown")
                         pid = event.get("pid")
-                        label = f"Status: {status_value}" + (f"  (PID {pid})" if pid else "")
-                        self._nach(self.automation_status_lbl.configure, text=label)
+                        state_text = f"Status: {status_value}" + (f"  (PID {pid})" if pid else "")
+                        self._nach(self.automation_status_lbl.configure, text=state_text)
                 if not payload.get("success", False):
                     error = next((e.get("message", "API-Fehler") for e in payload.get("events", [])
                                   if e.get("event") == "error"), "API-Fehler")
@@ -1747,17 +1751,28 @@ class DateiSortiererApp:
             except Exception as e:
                 self._nach(self._verlauf_schreiben, f"❌ API-Fehler: {e}\n", "rot")
             finally:
-                self.laeuft = False
-                if not self._zerstoert:
-                    if returncode == 0 and payload and payload.get("success", False):
-                        self._nach(self._verlauf_schreiben,
-                                   f"✅ {label} abgeschlossen.\n", "gruen")
-                        if callback:
-                            self._nach(callback)
-                    else:
-                        self._nach(self._verlauf_schreiben,
-                                   f"❌ {label} fehlgeschlagen.\n", "rot")
-                    self._nach(self._buttons_sperren, False)
+                def finish():
+                    self.laeuft = False
+                    self.activity.stop()
+                    self._buttons_sperren(False)
+                    ok = bool(returncode == 0 and payload and payload.get("success"))
+                    result = "abgeschlossen" if ok else "fehlgeschlagen"
+                    counts = {}
+                    for event in (payload or {}).get("events", []):
+                        if event.get("event") == "move" and event.get("status") == "ok":
+                            category = event.get("category") or "Sonstiges"
+                            counts[category] = counts.get(category, 0) + 1
+                    detail = ""
+                    if args[0] in {"sort", "intelligent-sort"}:
+                        self._zeige_statistiken(counts)
+                        detail = f" · {sum(counts.values())} Datei(en) verarbeitet"
+                    self.status_unten.configure(text=f"{label} {result}{detail}")
+                    self._verlauf_schreiben(f"{label} {result}{detail}\n", "gruen" if ok else "rot")
+                    if ok and callback:
+                        callback()
+                self._nach(finish)
+
+        threading.Thread(target=_t, daemon=True).start()
 
     def _vorbedingungen_pruefen(self):
         if not self.bash_pfad:

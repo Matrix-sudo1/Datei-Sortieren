@@ -1,6 +1,14 @@
 # 📂 Datei-Sortierer
 
-Ein Bash-basierter Datei-Sortierer mit optionaler Tkinter-GUI. Version **v9.0.1** erweitert die stabile Automation-Basis um deterministische intelligente Klassifizierung und konzentriert sich auf Stabilität, sichere Pfadbehandlung, reproduzierbare Tests und eine gemeinsame Sortier-Engine für CLI und GUI.
+Der Datei-Sortierer **v9.1.0** ordnet Dateien per Bash, JSON-API oder Tkinter-Oberfläche. Die intelligente Sortierung verwendet nachvollziehbare Regeln.
+
+## Neu in 9.1.0
+
+- Die Oberfläche startet Sortierung, Undo und Log im Hintergrund. Die Aktivitätsleiste zeigt laufende Aktionen, die Statistik zählt erfolgreiche Dateien je Kategorie.
+- Wiederholtes `--undo` nimmt bis zu zehn Verschiebevorgänge in umgekehrter Reihenfolge zurück. Kopien und leere Durchläufe verbrauchen keine Stufe. Leere Ordner bleiben erhalten.
+- Die Vorschau bewahrt offene Journale. Bitte die versteckten Dateien `.sortier_log.txt*` im Zielordner belassen. Ein Undo ersetzt kein Backup.
+- `--duplikate --dry-run` zeigt Gruppen ohne Änderungen. Die Suche verwendet SHA-256 und prüft vor jeder Aktion den Inhalt mit `cmp`. Namenskonflikte im Ordner Duplikate erhalten einen eigenen Dateinamen.
+- Tests für die Wiederherstellung laufen mit `bash tests/test_recovery.sh`. Der GUI-Test benötigt Python mit Tkinter und läuft mit `python3 tests/test_gui_worker.py` ohne sichtbares Fenster.
 
 ## Kernfunktionen
 
