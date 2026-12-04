@@ -1,6 +1,16 @@
 # 📂 Datei-Sortierer
 
-Der Datei-Sortierer **v9.1.0** ordnet Dateien per Bash, JSON-API oder Tkinter-Oberfläche. Die intelligente Sortierung verwendet nachvollziehbare Regeln.
+Der Datei-Sortierer **v9.2.0** ordnet Dateien per Bash, JSON-API oder Tkinter-Oberfläche. Die intelligente Sortierung verwendet nachvollziehbare Regeln.
+
+## Oberfläche 9.2.0
+
+Die Seitenleiste verbindet Sortieren, Verlauf, Statistiken, Lernregeln, Automation, Zeitplan und Konfiguration. Mit Strg+1 bis Strg+7 wechselst du direkt zwischen diesen Bereichen. Unten in der Seitenleiste wechselst du das Farbschema.
+
+1. Öffne einen Ordner mit Strg+O.
+2. Mit F5 siehst du die normale Vorschau. „Alle sortieren“ startet die reguläre Sortierung nach den eingestellten Optionen.
+3. Für eine gezielte Auswahl klicke auf „Analysieren“, prüfe die Vorschläge und nutze „Auswahl sortieren“. Die Auswahl gilt nur für diese Aktion.
+
+Der Fenstertest `python tests/test_layout.py` benötigt eine grafische Sitzung mit Tk. Unter Linux funktioniert auch `xvfb-run -a python3 tests/test_layout.py`.
 
 ## Neu in 9.1.0
 
