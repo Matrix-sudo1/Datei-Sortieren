@@ -1,0 +1,57 @@
+name: Publish tested 9.3.0 packages
+on:
+  push:
+    branches: ['publish/windows-9.3.0']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'Matrix-sudo1/Datei-Sortieren' && github.ref == 'refs/heads/publish/windows-9.3.0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TARGET: 3b71f6571c41de2a8f4b1f14931610847b0063bc
+    steps:
+      - name: Check merged tree, workflow result and package checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/commits/$TARGET" --jq .commit.tree.sha)" = "ac5c6bd8de01e71c4cabdadd155d60ca10f265d5"
+          test "$(gh api "repos/$GH_REPO/commits/6ca45fae594ffbd0b6cc413963cd9f85c963be02" --jq .commit.tree.sha)" = "ac5c6bd8de01e71c4cabdadd155d60ca10f265d5"
+          test "$(gh api "repos/$GH_REPO/actions/runs/50147668271" --jq .conclusion)" = success
+          gh api "repos/$GH_REPO/actions/artifacts/17160292056/zip" > Datei-Sortierer-9.3.0-Windows-x64.zip
+          echo '28787b4f10c858b9a2b49a06942e89620e95511ab0ffa511502747ba02b98664  Datei-Sortierer-9.3.0-Windows-x64.zip' | sha256sum --check
+          unzip -q Datei-Sortierer-9.3.0-Windows-x64.zip Datei-Sortierer-9.3.0.exe Datei-Sortierer-9.3.0-Setup.exe KURZSTART.txt
+          cat > SHA256SUMS.txt <<'HASHES'
+          56bdab358fe4256ceeaf3811277b8713b445b13a1b360b900e24e989367c9520  Datei-Sortierer-9.3.0.exe
+          4aaeb8e2d1f2e3a9347e3b6d51b644c1eafbf7508a35da364a2be0b6872e2b62  Datei-Sortierer-9.3.0-Setup.exe
+          28787b4f10c858b9a2b49a06942e89620e95511ab0ffa511502747ba02b98664  Datei-Sortierer-9.3.0-Windows-x64.zip
+          HASHES
+          sha256sum --check SHA256SUMS.txt
+      - name: Publish stable Windows release from the merged commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          ## Datei-Sortierer 9.3.0 für Windows
+
+          **Zur Installation** lade [Datei-Sortierer-9.3.0-Setup.exe](https://github.com/Matrix-sudo1/Datei-Sortieren/releases/download/v9.3.0/Datei-Sortierer-9.3.0-Setup.exe) herunter. Für den direkten Start gibt es die [portable EXE](https://github.com/Matrix-sudo1/Datei-Sortieren/releases/download/v9.3.0/Datei-Sortierer-9.3.0.exe). Beide Varianten bringen alle Laufzeitkomponenten mit und benötigen Windows x64. Die Programme sind unsigniert. Windows kann eine Warnung anzeigen.
+
+          ## Neu in dieser Version
+
+          - Die Fortschrittsanzeige zeigt Prozent, Anzahl und geschätzte Restzeit.
+          - Überwachung und täglicher Zeitplan laufen bis zur Abmeldung. Die Überwachung überspringt unvollständige Downloads und lässt gerade wiederhergestellte Dateien bis zur nächsten Änderung liegen.
+          - Im Verlauf kannst du bis zu zehn Sortierungen zurücknehmen. Konflikte werden angezeigt. Kopien bleiben erhalten.
+          - Die tägliche Updateprüfung beim Start ist abschaltbar. Download und Installation benötigen jeweils eine Bestätigung.
+
+          Beginne mit der Vorschau in einem Testordner und sichere wichtige Daten. Das ZIP enthält beide Programme und eine Kurzanleitung. Die SHA-256-Prüfsummen stehen in SHA256SUMS.txt.
+
+          [Getesteter Windows- und Linux-Build](https://github.com/Matrix-sudo1/Datei-Sortieren/actions/runs/50147668271) · [Änderungen in #26](https://github.com/Matrix-sudo1/Datei-Sortieren/pull/26)
+          NOTES
+          gh release create v9.3.0 --repo "$GH_REPO" --target "$TARGET" --draft \
+            --title "Datei-Sortierer 9.3.0 für Windows" --notes-file notes.md \
+            Datei-Sortierer-9.3.0.exe Datei-Sortierer-9.3.0-Setup.exe Datei-Sortierer-9.3.0-Windows-x64.zip KURZSTART.txt SHA256SUMS.txt
+          gh release edit v9.3.0 --repo "$GH_REPO" --draft=false --latest
