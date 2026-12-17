@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Stable JSON adapter for Datei-Sortierer.
 
-The Bash script remains the single source of truth for sorting behaviour.
-This module exposes structured JSON for GUI and automation clients.
+The GUI and command line share the same command dispatcher. Windows uses
+native filesystem operations, while Linux and macOS use the Bash engine.
 """
 from __future__ import annotations
 
@@ -18,6 +18,8 @@ import shutil
 from pathlib import Path
 import signal
 import time
+from appinfo import config_path as default_config
+import history
 
 from intelligent import (
     CATEGORY_RE, MAX_CONFIG_SIZE, add_learning_rule, classify_folder, is_link,
@@ -75,14 +77,13 @@ class JsonArgumentParser(argparse.ArgumentParser):
         raise ValueError(message)
 
 
-def json_response(success: bool, exit_code: int, events: list[dict]) -> int:
-    print(json.dumps({
+def json_response(success: bool, exit_code: int, events: list[dict]) -> dict:
+    return {
         "api_version": API_VERSION,
         "success": success,
         "exit_code": exit_code,
         "events": events,
-    }, ensure_ascii=True))
-    return 0 if success else 1
+    }
 
 
 def parse_events(stdout: str) -> list[dict]:
@@ -146,12 +147,12 @@ def _engine_command(args: list[str]) -> list[str] | None:
     return [bash, _to_bash_path(str(ENGINE)), *converted, "--json"]
 
 
-def run_engine(args: list[str]) -> int:
-    code, events = engine_result(args)
+def run_engine(args: list[str], stop=None) -> dict:
+    code, events = engine_result(args, stop)
     return json_response(code == 0, code, events)
 
 
-def engine_result(args: list[str]) -> tuple[int, list[dict]]:
+def engine_result(args: list[str], stop=None) -> tuple[int, list[dict]]:
     if not ENGINE.is_file():
         return 127, [{"event": "error", "status": "error", "message": f"Engine not found: {ENGINE}"}]
 
@@ -163,6 +164,7 @@ def engine_result(args: list[str]) -> tuple[int, list[dict]]:
     try:
         proc = subprocess.run(
             command,
+            env=dict(os.environ, DATEI_SORTIERER_STOP=str(stop)) if stop else None,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -470,6 +472,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     undo = sub.add_parser("undo", help="undo the last sort")
     undo.add_argument("folder")
+    undo.add_argument("--through", help="restore the newest entries through this history ID")
+    sub.add_parser("history", help="list available undo stages").add_argument("folder")
 
     log = sub.add_parser("log", help="read the last journal")
     log.add_argument("folder")
@@ -497,6 +501,7 @@ def build_parser() -> argparse.ArgumentParser:
     automation.add_argument("--ignore")
     automation.add_argument("--notify", action="store_true")
     automation.add_argument("--interval", type=int, default=10)
+    automation.add_argument("--daily", help="Windows only, daily local time HH:MM")
 
     for command in ("automation-status", "automation-stop", "automation-pause", "automation-resume"):
         action = sub.add_parser(command)
@@ -524,10 +529,17 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main() -> int:
+def dispatch(argv=None, *, progress=None, stop=None) -> dict:
+    try:
+        return _dispatch(argv, progress, stop)
+    except (OSError, ValueError, RuntimeError) as exc:
+        return json_response(False, 2, [{"event": "error", "status": "error", "message": str(exc)}])
+
+
+def _dispatch(argv, progress, stop) -> dict:
     parser = build_parser()
     try:
-        ns = parser.parse_args()
+        ns = parser.parse_args(argv)
     except ValueError as exc:
         return json_response(
             False,
@@ -545,7 +557,7 @@ def main() -> int:
                 if not CATEGORY_RE.fullmatch(profile):
                     raise ValueError("invalid profile name")
                 config_path = str(ROOT / "profile" / f"{profile}.txt")
-            categories = load_categories(config_path or str(ROOT / "config.txt"))
+            categories = load_categories(config_path or default_config())
             if ns.command == "intelligent-rules":
                 rules = load_learning_rules(ns.folder, categories)
                 return json_response(True, 0, [{"event": "learning-rule", "status": "ok", **rule, "source_label": {"extension": "Dateiendung", "mime": "MIME-Typ", "filename_token": "Dateiname-Token"}.get(rule["source"], rule["source"])} for rule in rules])
@@ -582,7 +594,7 @@ def main() -> int:
                 if not CATEGORY_RE.fullmatch(ns.profile):
                     raise ValueError("invalid profile name")
                 config_path = str(ROOT / "profile" / f"{ns.profile}.txt")
-            categories = load_categories(config_path or str(ROOT / "config.txt"))
+            categories = load_categories(config_path or default_config())
             learning_rules = load_learning_rules(ns.folder, categories)
             results = classify_folder(ns.folder, categories, ns.recursive, learning_rules)
             signatures = {}
@@ -615,59 +627,35 @@ def main() -> int:
                 eligible = [eligible_by_source[source] for source in sorted(selected)]
             if not eligible:
                 return json_response(True, 0, [{"event": "intelligent-sort", "status": "nothing_to_sort", "message": "No confirmed intelligent proposals eligible for sorting."}])
-            import tempfile
             root = Path(ns.folder).expanduser().resolve()
-            fd, plan_name = tempfile.mkstemp(prefix=".intelligent-plan-", dir=root)
+            if os.name == "nt":
+                from windows_engine import sort
+                rc, events = sort(ns, eligible, progress, stop, expected_hash=plan_hash, snapshot=results)
+            else:
+                rc, events = bash_selection(ns, root, eligible, signatures, stop)
+            report = {
+                "version": 1,
+                "mode": "intelligent-sort",
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "folder": str(root),
+                "copy": ns.copy,
+                "plan_hash": plan_hash,
+                "selection": [str(Path(item["source"]).expanduser().resolve()) for item in eligible],
+                "summary": {
+                    "selected": len(eligible),
+                    "auto": sum(1 for item in eligible if item.get("decision") == "auto"),
+                    "review": sum(1 for item in eligible if item.get("decision") == "review"),
+                    "leave": sum(1 for item in results if item.get("decision") == "leave"),
+                    "engine_exit_code": rc,
+                },
+                "classification": results,
+            }
             try:
-                with os.fdopen(fd, "wb") as handle:
-                    for item in eligible:
-                        source = Path(item["source"])
-                        if not source.is_relative_to(root) or (not ns.recursive and source.parent != root):
-                            raise ValueError("intelligent plan source is outside the target folder")
-                        signature = signatures[str(source)]
-                        fields = (_to_bash_path(str(source)), item["category"], signature)
-                        for field in fields:
-                            handle.write(field.encode("utf-8") + b"\0")
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                engine_args = [str(root), "--intelligent-plan", plan_name]
-                if ns.recursive:
-                    engine_args.append("--unterordner")
-                if ns.copy:
-                    engine_args.append("--kopieren")
-                if ns.report:
-                    engine_args.append("--bericht")
-                if ns.notify:
-                    engine_args.append("--notify")
-                rc, events = engine_result(engine_args)
-                report = {
-                    "version": 1,
-                    "mode": "intelligent-sort",
-                    "created_at": datetime.now(timezone.utc).isoformat(),
-                    "folder": str(root),
-                    "copy": ns.copy,
-                    "plan_hash": plan_hash,
-                    "selection": [str(Path(item["source"]).expanduser().resolve()) for item in eligible],
-                    "summary": {
-                        "selected": len(eligible),
-                        "auto": sum(1 for item in eligible if item.get("decision") == "auto"),
-                        "review": sum(1 for item in eligible if item.get("decision") == "review"),
-                        "leave": sum(1 for item in results if item.get("decision") == "leave"),
-                        "engine_exit_code": rc,
-                    },
-                    "classification": results,
-                }
-                try:
-                    write_intelligent_report(ns.folder, report)
-                except (OSError, ValueError) as exc:
-                    events.append({"event": "report", "status": "error", "message": str(exc)})
-                    return json_response(False, rc or 1, events)
-                return json_response(rc == 0, rc, events)
-            finally:
-                try:
-                    os.unlink(plan_name)
-                except FileNotFoundError:
-                    pass
+                write_intelligent_report(ns.folder, report)
+            except (OSError, ValueError) as exc:
+                events.append({"event": "report", "status": "error", "message": str(exc)})
+                return json_response(False, rc or 1, events)
+            return json_response(rc == 0, rc, events)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             return json_response(False, 2, [{"event": "error", "status": "error", "message": str(exc)}])
 
@@ -681,7 +669,7 @@ def main() -> int:
                 if not CATEGORY_RE.fullmatch(ns.profile):
                     raise ValueError("invalid profile name")
                 config_path = str(ROOT / "profile" / f"{ns.profile}.txt")
-            categories = load_categories(config_path or str(ROOT / "config.txt"))
+            categories = load_categories(config_path or default_config())
             learning_rules = load_learning_rules(ns.folder, categories)
             results = classify_folder(ns.folder, categories, ns.recursive, learning_rules)
             plan_hash = intelligent_plan_hash(results)
@@ -699,6 +687,10 @@ def main() -> int:
                 [{"event": "error", "status": "error",
                   "message": f"folder not found: {ns.folder}"}],
             )
+        if os.name == "nt":
+            from windows_engine import sort
+            code, events = sort(ns, progress=progress, stop=stop)
+            return json_response(code == 0, code, events)
         args = [ns.folder]
         if ns.command == "preview":
             args.append("--dry-run")
@@ -718,7 +710,7 @@ def main() -> int:
             args.append("--notify")
         if ns.command == "sort" and ns.report:
             args.append("--bericht")
-        return run_engine(args)
+        return run_engine(args, stop)
 
     if ns.command == "cronjob":
         if not os.path.isdir(ns.folder):
@@ -734,6 +726,16 @@ def main() -> int:
 
     if ns.command.startswith("automation-"):
         try:
+            if os.name == "nt":
+                from windows_watch import control
+                if getattr(ns, "daily", None) and not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", ns.daily):
+                    raise ValueError("Bitte eine gültige Uhrzeit im Format HH:MM eingeben.")
+                value = control(ns)
+                value.pop("token", None)
+                value.pop("id", None)
+                return json_response(True, 0, [{"event": "automation", **value}])
+            if getattr(ns, "daily", None):
+                raise ValueError("Bitte unter Linux den Zeitplan mit cronjob einrichten.")
             if sys.platform != "linux" or not Path("/proc/self/cmdline").is_file():
                 raise ValueError("Die Hintergrundsteuerung benötigt Linux mit /proc. "
                                  "Alternativ in Bash mit --watch starten und mit Strg+C beenden.")
@@ -781,21 +783,80 @@ def main() -> int:
             return json_response(False, 2, [{"event": "config", "status": "error", "message": error} for error in errors])
         return json_response(True, 0, [{"event": "config", "status": "saved", "message": f"{len(categories)} categories saved"}])
 
-    if ns.command in {"undo", "log"}:
-        if not os.path.isdir(ns.folder):
-            return json_response(
-                False,
-                2,
-                [{"event": "error", "status": "error",
-                  "message": f"folder not found: {ns.folder}"}],
-            )
-        return run_engine([ns.folder, "--" + ns.command])
+    if ns.command in {"undo", "log", "history"}:
+        from contextlib import nullcontext
+        root = Path(ns.folder).resolve(strict=True)
+        if not root.is_dir():
+            raise ValueError("Ordner nicht gefunden.")
+        guard = nullcontext()
+        if os.name == "nt":
+            from windows_engine import lock
+            guard = lock(root)
+        with guard:
+            if ns.command == "history":
+                return json_response(True, 0, history.history(root))
+            if ns.command == "log":
+                if os.name != "nt":
+                    return run_engine([str(root), "--log"])
+                current = history.pending(root)
+                if not current.exists() or not current.stat().st_size:
+                    current = history.paths(root)[0]
+                records, _ = history.read(root, current)
+                return json_response(True, 0, [
+                    dict(event="log", source=str(src), destination=str(dst),
+                         category=dst.parent.name, date=date, status="ok")
+                    for src, dst, date in records])
+            events = []
+            for _ in range(history.stages(root, ns.through)):
+                if os.name == "nt":
+                    code, step = history.undo_once(root, progress)
+                else:
+                    code, step = engine_result([str(root), "--undo"])
+                events.extend(step)
+                if code:
+                    return json_response(False, code, events)
+            return json_response(True, 0, events)
 
     return json_response(
         False,
         2,
         [{"event": "error", "status": "error", "message": "unsupported command"}],
     )
+
+
+def bash_selection(ns, root, eligible, signatures, stop):
+    import tempfile
+    fd, plan_name = tempfile.mkstemp(prefix=".intelligent-plan-", dir=root)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            for item in eligible:
+                source = Path(item["source"])
+                if not source.is_relative_to(root) or (not ns.recursive and source.parent != root):
+                    raise ValueError("intelligent plan source is outside the target folder")
+                signature = signatures[str(source)]
+                fields = (_to_bash_path(str(source)), item["category"], signature)
+                for field in fields:
+                    handle.write(field.encode("utf-8") + b"\0")
+            handle.flush()
+            os.fsync(handle.fileno())
+        engine_args = [str(root), "--intelligent-plan", plan_name]
+        if ns.recursive:
+            engine_args.append("--unterordner")
+        if ns.copy:
+            engine_args.append("--kopieren")
+        if ns.report:
+            engine_args.append("--bericht")
+        if ns.notify:
+            engine_args.append("--notify")
+        return engine_result(engine_args, stop)
+    finally:
+        Path(plan_name).unlink(missing_ok=True)
+
+
+def main() -> int:
+    result = dispatch()
+    print(json.dumps(result, ensure_ascii=True))
+    return 0 if result["success"] else 1
 
 
 if __name__ == "__main__":

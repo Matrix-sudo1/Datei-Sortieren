@@ -2,7 +2,7 @@
 """Deterministic intelligent classification for Datei-Sortierer.
 
 This module proposes categories only. It never moves, renames or deletes files.
-The existing Bash engine remains authoritative for actual sorting.
+Sorting is performed separately by the platform's engine.
 """
 from __future__ import annotations
 
@@ -370,11 +370,13 @@ def classify_file(path: str | Path, categories: dict[str, set[str]], learning_ru
         "signal": "fallback",
     }
 
-def iter_files(folder: str | Path, recursive: bool = False) -> Iterable[Path]:
+def iter_files(folder: str | Path, recursive: bool = False, ignore_file=None) -> Iterable[Path]:
     root = Path(folder).expanduser().resolve()
     if not root.is_dir():
         raise ValueError(f"folder not found: {root}")
-    ignore = DEFAULT_CONFIG.with_name("ignore.txt")
+    ignore = Path(ignore_file).expanduser() if ignore_file else DEFAULT_CONFIG.with_name("ignore.txt")
+    if ignore_file and not ignore.is_file():
+        raise ValueError(f"Ignorier-Liste fehlt: {ignore}")
     patterns = []
     if ignore.is_file():
         patterns = [line for line in ignore.read_text(encoding="utf-8").splitlines()
@@ -386,12 +388,18 @@ def iter_files(folder: str | Path, recursive: bool = False) -> Iterable[Path]:
     def fail(exc: OSError) -> None:
         raise exc
 
+    from appinfo import FROZEN, PREFERENCES
+    import sys
+    program = Path(sys.executable).resolve() if FROZEN else None
     for directory, dirs, names in os.walk(root, onerror=fail):
         base = Path(directory)
+        if FROZEN and (base == PREFERENCES or PREFERENCES in base.parents):
+            dirs.clear()
+            continue
         dirs[:] = sorted(d for d in dirs if recursive and allowed(d + "/") and not is_link(base / d))
         for name in sorted(names, key=lambda value: (value.lower(), value)):
             path = base / name
-            if allowed(name) and not is_link(path) and path.is_file():
+            if path != program and allowed(name) and not is_link(path) and path.is_file():
                 yield path
 
 

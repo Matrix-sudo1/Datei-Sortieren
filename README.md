@@ -1,8 +1,14 @@
 # 📂 Datei-Sortierer
 
-Der Datei-Sortierer **v9.2.1** ordnet Dateien per Bash, JSON-API oder Tkinter-Oberfläche. Die intelligente Sortierung verwendet nachvollziehbare Regeln.
+Der **Datei-Sortierer 9.3.0** ordnet Dateien nach Kategorien und zeigt die geplanten Ziele vor dem Start. Unter Windows läuft die App eigenständig. Die intelligente Sortierung verwendet nachvollziehbare Regeln.
 
-In Version 9.2.1 bleibt die Aktionsleiste auch bei 920 × 640 Pixeln sichtbar. Die Vorschau passt ihre Höhe an. Eine schmale animierte Linie zeigt laufende API-Aktionen an und verschwindet im Leerlauf.
+## Neu für Windows
+
+- Wähle zwischen einem Setup für dein Benutzerkonto und einer direkt startbaren EXE. Beide bringen Python und Drag & Drop mit.
+- Die Fortschrittsanzeige zeigt die Zahl der Dateien, den Prozentwert und nach den ersten Dateien eine geschätzte Restzeit.
+- Über **Automation** überwachst du neue und geänderte Dateien. **Zeitplan** sortiert einmal täglich. Pro Ordner läuft eine dieser beiden Funktionen bis zum Beenden oder Abmelden. Der PC muss zum gewählten Zeitpunkt wach sein.
+- Unter **Verlauf** wählst du einen von bis zu zehn gespeicherten Läufen. Die App nimmt ihn und alle neueren Läufe der Reihe nach zurück. Ein offener Lauf erscheint zusätzlich. Bei Konflikten bleiben belegte Dateinamen geschützt.
+- Über die Versionsnummer in der Seitenleiste steuerst du die tägliche Suche nach stabilen GitHub-Releases beim Start. Die Windows-App kann ein neueres Setup nach Bestätigung herunterladen, dessen SHA-256 mit der GitHub-Angabe vergleichen und nach erneuter Bestätigung starten. Fehlt die Prüfsumme, bietet sie die Release-Seite an.
 
 ## Hinweise zum aktuellen Quellcode
 
@@ -13,7 +19,7 @@ In Version 9.2.1 bleibt die Aktionsleiste auch bei 920 × 640 Pixeln sichtbar. D
 - Während der Sortierung wechselt „Alle sortieren“ zu „Abbrechen“. Beim Abbruch wird die aktuelle Datei fertig verarbeitet. Bereits verschobene Dateien lassen sich mit der Funktion „Rückgängig“ zurückholen.
 - Die Vorschau lässt sich nicht mit `--undo`, `--watch` oder Änderungen am Zeitplan kombinieren. Unbekannte Optionen führen zum Abbruch.
 
-## Oberfläche 9.2.0
+## Oberfläche
 
 Die Seitenleiste verbindet Sortieren, Verlauf, Statistiken, Lernregeln, Automation, Zeitplan und Konfiguration. Mit Strg+1 bis Strg+7 wechselst du direkt zwischen diesen Bereichen. Unten in der Seitenleiste wechselst du das Farbschema.
 
@@ -57,20 +63,11 @@ Eine ausführliche Schritt-für-Schritt-Anleitung befindet sich unter **[docs/IN
 
 ### Schnellstart unter Windows
 
-1. Lade den [Quellcode aus main als ZIP](https://github.com/Matrix-sudo1/Datei-Sortieren/archive/refs/heads/main.zip) herunter. Die [Release-Pakete](https://github.com/Matrix-sudo1/Datei-Sortieren/releases) können älter sein.
-2. Entpacke das Repository bzw. das bereitgestellte Paket.
-3. Installiere **Python ab 3.9 mit Tkinter** und **Git for Windows mit Git Bash**.
-4. Öffne **Git Bash** im Projektordner.
-5. Prüfe Python:
-   ```bash
-   python --version
-   ```
-6. Starte die GUI:
-   ```bash
-   python gui.py
-   ```
+1. Öffne den erfolgreichen [GitHub-Actions-Lauf](https://github.com/Matrix-sudo1/Datei-Sortieren/actions) für Version 9.3.0. Lade unter **Artifacts** das Paket **Datei-Sortierer-9.3.0-Windows-x64** herunter und entpacke es. Dafür musst du bei GitHub angemeldet sein.
+2. Öffne **Datei-Sortierer-9.3.0-Setup.exe** zur Installation oder **Datei-Sortierer-9.3.0.exe** für den direkten Start. Beide Programme sind unsigniert.
+3. Probiere die Vorschau in einem Testordner aus. Sichere wichtige Dateien vor dem Verschieben.
 
-Für den normalen Betrieb werden keine zusätzlichen Python-Pakete benötigt. `tkinterdnd2` ist für natives Drag & Drop optional.
+Aus dem Quellcode kannst du die Oberfläche mit `python gui.py` starten. Du benötigst Python mit Tkinter. Die Anleitung beschreibt auch den [Windows-Build](docs/INSTALLATION.md).
 
 ### Linux / macOS
 
@@ -138,11 +135,11 @@ Code=py js ts sh
 
 Kategorien dürfen die Buchstaben A–Z und a–z, Ziffern, Bindestriche und Unterstriche enthalten. Jede Kategorie hat eine Zeile. Weise jede Dateiendung genau einer Kategorie zu. Die Großschreibung der Endung spielt keine Rolle.
 
-Die mitgelieferten Profile verwenden dasselbe Format und werden von der Bash-Engine direkt geladen.
+Die mitgelieferten Profile verwenden dasselbe Format und werden von beiden Sortierfunktionen geladen.
 
 ## JSON-API
 
-v8.8 erweitert den stabilen Maschinenzugang über `api.py`. Die API verwendet die Bash-Engine weiterhin als einzige Sortierlogik und liefert strukturierte JSON-Antworten mit Ereignissen.
+Die JSON-API nutzt unter Windows die native Sortierfunktion und auf anderen Systemen die Bash-Engine. Sie liefert strukturierte Antworten mit Ereignissen.
 
 ```bash
 python3 api.py preview ~/Downloads
@@ -171,14 +168,13 @@ python gui.py
 
 Voraussetzungen:
 
-- Python 3
-- Bash
-- unter Windows: Git Bash
+- Python ab 3.9 mit Tkinter für den Quellcode
+- Bash ab 4.4 für Linux, macOS und die direkten Aufrufe von `datei_sortieren.sh`
 - optional `tkinterdnd2` für natives Drag & Drop
 
 ### Engine-basierte Vorschau
 
-Die GUI berechnet die Vorschau nicht mehr mit einer eigenen Kopie der Kategorien. Sie ruft die eigentliche Sortier-Engine im `--dry-run` auf.
+Die GUI berechnet die Vorschau nicht mehr mit einer eigenen Kopie der Kategorien. Die Vorschau nutzt für jede Plattform dieselbe Planung wie die Sortierung.
 
 Seit v8.5 laufen auch Sortieren, Undo und Log der GUI über `api.py`. Seit v8.6 gibt es zusätzlich einen validierten Konfigurationseditor in der GUI; Lesen, Validieren und Speichern laufen ebenfalls über die JSON-API. Damit ist die GUI vollständig vom menschenlesbaren Bash-Output entkoppelt. Vorschau und reale Sortierung verwenden dieselbe Engine und dieselbe JSON-Schnittstelle.
 
@@ -220,7 +216,7 @@ python3 tests/test_sorting.py -v
 python3 tests/test_gui_worker.py
 ```
 
-Die beiden Python-Tests laufen auch unter Windows mit Git Bash und `python`. Der Cron-Test verwendet einen simulierten Zeitplan. Für den separaten Fenstertest siehe oben.
+Die Tests laufen auch unter Windows mit `python`. Für den Kompatibilitätstest des Shell-Skripts wird Git Bash benötigt. Der Cron-Test verwendet einen simulierten Zeitplan. Für den separaten Fenstertest siehe oben.
 
 Die Tests prüfen unter anderem
 
@@ -276,9 +272,9 @@ Datei-Sortierer/
 
 - Linux
 - macOS
-- Windows mit Git Bash
+- Windows x64
 
-Die Steuerung von Hintergrundprozessen über GUI und API setzt Linux mit `/proc` voraus. Unter Windows und macOS kannst du die Überwachung in Bash mit `bash datei_sortieren.sh ~/Downloads --watch` starten und mit Strg+C beenden. Unter Windows steht die Aufgabenplanung für feste Termine zur Verfügung.
+Unter Windows laufen Überwachung und täglicher Zeitplan ohne Bash. Unter Linux setzt die Prozesssteuerung `/proc` voraus. Unter macOS startest du die Überwachung mit `bash datei_sortieren.sh ~/Downloads --watch` und beendest sie mit Strg+C.
 
 ## Lizenz
 
@@ -310,7 +306,7 @@ python3 api.py automation-resume ~/Downloads
 python3 api.py automation-stop ~/Downloads
 ```
 
-Mit `--recursive` (Bash `--unterordner`) erfasst die Überwachung auch Unterordner. Bereits vorhandene Dateien bleiben beim Start der regelmäßigen Prüfung liegen. Die GUI enthält dafür einen eigenen **Automation**-Tab. Der bestehende Sortierkern bleibt unverändert die zentrale Quelle für Sortierentscheidungen.
+Mit `--recursive` (Bash `--unterordner`) erfasst die Überwachung auch Unterordner. Bereits vorhandene Dateien bleiben beim Start der regelmäßigen Prüfung liegen. Die GUI enthält dafür einen eigenen **Automation**-Tab.
 
 Die Zustandsdatei enthält nur PID, Status, Zielordner, Optionen und Startzeit. Sie wird mit restriktiven Dateirechten geschrieben und atomar ersetzt.
 
@@ -363,7 +359,7 @@ Intelligent Sort schreibt zusätzlich einen strukturierten Bericht unter `.datei
 
 Phase 8 ergänzt ein explizites Feedback-System für intelligente Klassifizierung. Eine vom Benutzer bestätigte Korrektur kann als lokale Regel gespeichert werden. Lernregeln sind getrennt von der normalen `config.txt` und werden vor Extension-, MIME- und Dateinamen-Signalen ausgewertet.
 
-Unter `.datei-sortierer/learning-rules.json` werden Regeln mit restriktiven Dateirechten und atomarem Replace gespeichert. Jede Regel enthält eine ID, Quelle (`extension`, `mime` oder `filename_token`), Muster, Zielkategorie, Aktivierungsstatus und Erstellungszeitpunkt. Python verschiebt weiterhin keine Dateien; die Bash-Engine bleibt alleinige Autorität für reale Sortiervorgänge.
+Unter `.datei-sortierer/learning-rules.json` werden Regeln mit restriktiven Dateirechten und atomarem Replace gespeichert. Jede Regel enthält eine ID, Quelle (`extension`, `mime` oder `filename_token`), Muster, Zielkategorie, Aktivierungsstatus und Erstellungszeitpunkt. Die Vorschau verschiebt keine Dateien.
 
 Beispiele:
 
