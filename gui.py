@@ -9,11 +9,10 @@
 
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
-import subprocess, threading, os, shutil, platform, re, json, sys
+import subprocess, threading, os, platform, re, json, sys
 from pathlib import Path
 
-# ANSI-Escape-Codes aus Script-Ausgabe entfernen
-_ANSI_RE = re.compile(r'\x1b\[[0-9;]*m')
+from api import _find_bash
 
 # ============================================
 #  THEMES
@@ -74,31 +73,6 @@ FONT_KLEIN = ("Segoe UI", 9)
 FONT_TAB   = ("Segoe UI", 10, "bold")
 FONT_BTN   = ("Segoe UI", 10, "bold")
 
-KATEGORIEN_PYTHON = {
-    "Bilder":        ["jpg","jpeg","png","gif","bmp","svg","webp","tiff","tif","ico","heic","raw","cr2","nef"],
-    "Videos":        ["mp4","mkv","avi","mov","wmv","flv","webm","m4v","mpeg","mpg"],
-    "Audio":         ["mp3","wav","flac","aac","ogg","wma","m4a","opus"],
-    "Dokumente":     ["pdf","doc","docx","odt","txt","rtf","md"],
-    "Tabellen":      ["xls","xlsx","csv","ods"],
-    "Praesentation": ["ppt","pptx","odp"],
-    "Archive":       ["zip","tar","gz","bz2","rar","7z","xz"],
-    "Code":          ["sh","py","js","ts","html","css","php","java","c","cpp","h","rb","go","rs","sql"],
-    "Ausfuehrbar":   ["exe","dmg","deb","rpm","appimage"],
-    "Schriften":     ["ttf","otf","woff","woff2"],
-}
-
-def get_kategorie(name):
-    ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
-    kat = _EXT_TO_KAT.get(ext, "Sonstiges")
-    return kat, kat + "/"
-
-# Vorgebaut für O(1)-Lookup (statt O(n×m)-Schleife bei jedem Aufruf)
-_EXT_TO_KAT = {
-    ext: kat
-    for kat, exts in KATEGORIEN_PYTHON.items()
-    for ext in exts
-}
-
 
 # ============================================
 #  DRAG & DROP HELPER
@@ -109,18 +83,10 @@ def setup_drag_drop(widget, callback):
     try:
         import tkinterdnd2 as dnd  # type: ignore
         widget.drop_target_register(dnd.DND_FILES)
-        widget.dnd_bind("<<Drop>>", lambda e: callback(_parse_drop(e.data)))
+        widget.dnd_bind("<<Drop>>", lambda e: callback(widget.tk.splitlist(e.data)[0]))
         return True
     except Exception:
         return False
-
-def _parse_drop(data):
-    """Extrahiert Pfad aus Drop-Event ('{/pfad/mit leerzeichen}' Format)."""
-    data = data.strip()
-    if data.startswith("{"):
-        data = data[1:data.rfind("}")]
-    return data.split("} {")[0]  # nur erstes Element
-
 
 # ============================================
 #  HAUPT-APP
@@ -185,9 +151,9 @@ class DateiSortiererApp:
         self._intelligent_rows = []
         self._intelligent_plan_hash = None
 
-        self.script_pfad = self._finde_script()
-        self.api_pfad    = str(Path(__file__).parent / "api.py")
-        self.bash_pfad   = self._finde_bash()
+        self.script_pfad = str(Path(__file__).with_name("datei_sortieren.sh"))
+        self.api_pfad = str(Path(__file__).with_name("api.py"))
+        self.bash_pfad = _find_bash()
 
         self._F = dict(THEMES["dark"])   # aktives Theme
         self._alle_widgets = []           # für Theme-Neuanwendung
@@ -209,24 +175,6 @@ class DateiSortiererApp:
 
     def F(self, key):
         return self._F.get(key, "#888888")
-
-    # ------------------------------------------
-    #  SYSTEM
-    # ------------------------------------------
-    def _finde_script(self):
-        basis = Path(__file__).parent
-        for p in [basis / "datei_sortieren.sh",
-                  Path.home() / "Datei-Sortieren" / "datei_sortieren.sh"]:
-            if p.exists(): return str(p)
-        return str(basis / "datei_sortieren.sh")
-
-    def _finde_bash(self):
-        bash = shutil.which("bash")
-        if bash: return bash
-        for p in [r"C:\Program Files\Git\bin\bash.exe",
-                  r"C:\Program Files (x86)\Git\bin\bash.exe"]:
-            if os.path.exists(p): return p
-        return None
 
     # ------------------------------------------
     #  UI SICHER
@@ -285,7 +233,6 @@ class DateiSortiererApp:
     def _drop_empfangen(self, pfad):
         if self.laeuft or self._vorschau_laeuft or self._intelligent_laeuft:
             return
-        pfad = pfad.strip()
         if os.path.isdir(pfad):
             self._tabelle_reset_leer()
             self.ordner_pfad.set(pfad)
@@ -363,6 +310,10 @@ class DateiSortiererApp:
                           fg=F["text" if active else "text_dim"])
             getattr(self, "frame_" + name).pack_forget()
         getattr(self, "frame_" + key).pack(fill="both", expand=True)
+        if key == "regeln":
+            self._lernregeln_laden()
+        elif key == "config" and not self.config_text.get("1.0", "end-1c"):
+            self._config_laden()
 
     def _baue_tab_regeln(self):
         F = self._F
@@ -389,6 +340,7 @@ class DateiSortiererApp:
         self._lernregeln_laden()
 
     def _lernregeln_laden(self):
+        F = self._F
         for w in self.regeln_frame.winfo_children():
             w.destroy()
         pfad = self.ordner_pfad.get()
@@ -603,6 +555,7 @@ class DateiSortiererApp:
     def _tabelle_leeren(self):
         try:
             self._intelligent_rows = []
+            self._intelligent_plan_hash = None
             if hasattr(self, "intelligent_sort_btn"):
                 self.intelligent_sort_btn.configure(state="disabled")
             self._preview_header(False)
@@ -860,12 +813,10 @@ class DateiSortiererApp:
             if code != 0 or not payload.get("success"):
                 msg = "; ".join(e.get("message","Fehler") for e in payload.get("events", []))
                 raise ValueError(msg)
-            lines = ["# Datei-Sortierer - Konfiguration", "# Format: Kategorie=endung1 endung2 ...", ""]
-            for event in payload.get("events", []):
-                if event.get("event") == "config":
-                    lines.append(f'{event.get("category")}={event.get("message","")}')
+            # Keep comments, blank lines and the original final newline.
+            content = Path(self._config_datei()).read_text(encoding="utf-8")
             self.config_text.delete("1.0", "end")
-            self.config_text.insert("1.0", "\\n".join(lines) + "\\n")
+            self.config_text.insert("1.0", content)
             self.config_status.configure(text=f"✓ {len(payload.get('events', []))} Kategorien geladen.", fg=self._F["gruen"])
         except Exception as exc:
             self.config_status.configure(text=f"❌ {exc}", fg=self._F["rot"])
@@ -909,6 +860,17 @@ class DateiSortiererApp:
         F = self._F
         self.frame_automation = tk.Frame(self.tab_inhalt, bg=F["card"])
         self._reg(self.frame_automation, "card")
+
+        if not sys.platform.startswith("linux") or not Path("/proc/self/cmdline").is_file():
+            tk.Label(self.frame_automation, text="Ordner überwachen", font=FONT_TITEL,
+                     bg=F["card"], fg=F["text"]).pack(anchor="w", pady=12)
+            tk.Label(self.frame_automation, font=FONT, bg=F["card"], fg=F["text"],
+                     justify="left", wraplength=570,
+                     text="Die Hintergrundsteuerung benötigt Linux mit /proc.\n\n"
+                          "Starte die Überwachung im Projektordner in Bash oder Git Bash.\n"
+                          'bash datei_sortieren.sh "/Pfad/zum/Ordner" --watch\n\n'
+                          "Mit Strg+C beendest du die Überwachung.").pack(anchor="w")
+            return
 
         tk.Label(self.frame_automation, text="🤖  Watch-Automation",
                  font=FONT_TITEL, bg=F["card"], fg=F["text"]).pack(anchor="w", pady=(10, 4))
@@ -1143,7 +1105,7 @@ class DateiSortiererApp:
             messagebox.showerror("Ungültige Zeit", "Bitte gültige Uhrzeit eingeben (00:00–23:59).")
             return
         uhrzeit = f"{stunde:02d}:{minute:02d}"
-        self._script_aktion([ordner, f"--cronjob", uhrzeit], "CRONJOB",
+        self._api_aktion(["cronjob", ordner, uhrzeit], "CRONJOB",
                              callback=lambda: self._nach(
                                  self.cron_status.configure,
                                  text=f"✅  Cronjob eingerichtet: täglich um {uhrzeit} Uhr für {ordner}",
@@ -1154,7 +1116,7 @@ class DateiSortiererApp:
             messagebox.showinfo("Windows", "Cronjobs nicht verfügbar auf Windows.")
             return
         if not self._vorbedingungen_pruefen(): return
-        self._script_aktion(["--cronjob-list"], "CRONJOB-LISTE")
+        self._api_aktion(["cronjob-list"], "CRONJOB-LISTE")
         self._tab_wechseln("verlauf")
 
     def _cronjob_entfernen(self):
@@ -1165,7 +1127,7 @@ class DateiSortiererApp:
         if not messagebox.askyesno("Cronjobs entfernen",
                                     "Alle geplanten Sortierungen entfernen?"):
             return
-        self._script_aktion(["--cronjob-remove"], "CRONJOB-REMOVE",
+        self._api_aktion(["cronjob-remove"], "CRONJOB-REMOVE",
                              callback=lambda: self._nach(
                                  self.cron_status.configure,
                                  text="🗑  Alle geplanten Sortierungen entfernt.",
@@ -1228,12 +1190,13 @@ class DateiSortiererApp:
         self.status_text.configure(text="🔍  Lade Vorschau...", fg=self._F["gelb"])
         self.vorschau_btn.configure(state="disabled")
         self._tabelle_leeren()
+        recursive = self.unterordner_var.get()
 
         def _t():
             zeilen, fehler = [], None
             try:
                 args = [sys.executable, self.api_pfad, "preview", pfad]
-                if self.unterordner_var.get():
+                if recursive:
                     args.append("--recursive")
                 proc = subprocess.run(
                     args,
@@ -1257,11 +1220,12 @@ class DateiSortiererApp:
                     fehler = f"❌  Sortier-Engine meldet Fehler (Exit-Code {payload.get('exit_code', proc.returncode)})."
             except Exception as e:
                 fehler = f"❌  Vorschau fehlgeschlagen: {e}"
-            finally:
-                with self._vorschau_lock: self._vorschau_laeuft = False
 
             def _upd():
-                if self._zerstoert: return
+                with self._vorschau_lock:
+                    self._vorschau_laeuft = False
+                if self._zerstoert or self.ordner_pfad.get() != pfad:
+                    return
                 try:
                     self._tabelle_leeren()
                     if fehler:
@@ -1299,12 +1263,13 @@ class DateiSortiererApp:
         self.intelligent_btn.configure(state="disabled")
         self.status_text.configure(text="🧠  Analysiere Dateien intelligent...", fg=self._F["gelb"])
         self._tabelle_leeren()
+        recursive = self.unterordner_var.get()
 
         def _t():
-            rows, error = [], None
+            rows, error, plan_hash = [], None, None
             try:
                 args = [sys.executable, self.api_pfad, "intelligent-preview", pfad]
-                if self.unterordner_var.get():
+                if recursive:
                     args.append("--recursive")
                 proc = subprocess.run(
                     args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -1312,7 +1277,7 @@ class DateiSortiererApp:
                 payload = json.loads(proc.stdout)
                 for event in payload.get("events", []):
                     if event.get("event") == "intelligent-plan":
-                        self._intelligent_plan_hash = event.get("plan_hash")
+                        plan_hash = event.get("plan_hash")
                         continue
                     if event.get("event") != "intelligent":
                         continue
@@ -1343,11 +1308,10 @@ class DateiSortiererApp:
                                  "Intelligent Preview fehlgeschlagen.")
             except Exception as exc:
                 error = f"❌ Intelligent Preview fehlgeschlagen: {exc}"
-            finally:
-                self._intelligent_laeuft = False
 
             def _upd():
-                if self._zerstoert:
+                self._intelligent_laeuft = False
+                if self._zerstoert or self.ordner_pfad.get() != pfad:
                     return
                 try:
                     self._tabelle_leeren()
@@ -1363,6 +1327,7 @@ class DateiSortiererApp:
                     else:
                         self._preview_header(True)
                         self._intelligent_rows = rows
+                        self._intelligent_plan_hash = plan_hash
                         if any(row["decision"] != "leave" for row in rows):
                             self.intelligent_sort_btn.configure(state="normal")
                         for i, row in enumerate(rows):
@@ -1391,25 +1356,33 @@ class DateiSortiererApp:
         if not os.path.isdir(pfad):
             messagebox.showerror("Fehler", f"Ordner nicht gefunden:\n{pfad}")
             return
+        if not self._intelligent_plan_hash:
+            messagebox.showwarning("Analyse fehlt", "Bitte zuerst die Analyse aktualisieren.")
+            return
         selected = [row["source"] for row in self._intelligent_rows if row.get("selected")]
         if not selected:
             messagebox.showinfo("Keine Auswahl", "Bitte mindestens einen 🟢 oder 🟡 Vorschlag auswählen.")
             return
         review_selected = any(row["selected"] and row["decision"] == "review" for row in self._intelligent_rows)
         review_text = " 🟡 Prüfvorschläge sind ebenfalls ausgewählt." if review_selected else ""
+        action = "kopiert" if self.kopieren_var.get() else "verschoben"
         if not messagebox.askyesno(
                 "Intelligent sortieren",
-                f"{len(selected)} Datei(en) werden sortiert.{review_text}\n\n"
+                f"{len(selected)} Datei(en) werden {action}.{review_text}\n\n"
                 "Die Vorschläge werden vor der Ausführung erneut validiert.\n"
                 "Möchtest du die Auswahl ausdrücklich bestätigen?"):
             return
-        args = [sys.executable, self.api_pfad, "intelligent-sort", pfad, "--confirm"]
+        args = ["intelligent-sort", pfad, "--confirm", "--plan-hash", self._intelligent_plan_hash]
+        if self.kopieren_var.get():
+            args.append("--copy")
+        if self.bericht_var.get():
+            args.append("--report")
+        if self.notify_var.get():
+            args.append("--notify")
         if self.unterordner_var.get():
             args.append("--recursive")
         if review_selected:
             args.append("--include-review")
-        if self._intelligent_plan_hash:
-            args.extend(["--plan-hash", self._intelligent_plan_hash])
         for source in selected:
             args.extend(["--select", source])
         self._api_aktion(args, "INTELLIGENT SORTIEREN", callback=self._intelligent_vorschau)
@@ -1443,11 +1416,9 @@ class DateiSortiererApp:
         category = category.strip()
         if not category:
             return
-        rule_id = f"{source}-{pattern.lower()}-{category.lower()}".replace(" ", "-")
         args = [
             sys.executable, self.api_pfad, "intelligent-rule-add", pfad,
             "--source", source, "--pattern", pattern, "--category", category,
-            "--id", rule_id,
         ]
         try:
             proc = subprocess.run(
@@ -1512,7 +1483,7 @@ class DateiSortiererApp:
     def _sortieren_starten(self):
         if not self.ordner_pfad.get():
             self._ordner_waehlen(); return
-        if self.laeuft: return
+        if self.laeuft or self._vorschau_laeuft or self._intelligent_laeuft: return
         if not self._vorbedingungen_pruefen(): return
         pfad = self.ordner_pfad.get()
         if not os.path.isdir(pfad):
@@ -1535,7 +1506,7 @@ class DateiSortiererApp:
             except Exception: pass
 
     def _reset(self):
-        if self.laeuft: return
+        if self.laeuft or self._vorschau_laeuft or self._intelligent_laeuft: return
         try:
             self.ordner_pfad.set("")
             self.drop_label.configure(
@@ -1558,7 +1529,7 @@ class DateiSortiererApp:
         if self.laeuft: return
         if not self._vorbedingungen_pruefen(): return
         if messagebox.askyesno("Rückgängig", "Letzte Sortierung rückgängig machen?"):
-            self._api_aktion(["undo", self.ordner_pfad.get()], "UNDO")
+            self._api_aktion(["undo", self.ordner_pfad.get()], "UNDO", callback=self._vorschau_laden)
 
     def _zeige_log(self):
         if not self.ordner_pfad.get() or not os.path.isdir(self.ordner_pfad.get()):
@@ -1606,8 +1577,8 @@ class DateiSortiererApp:
                         state_text = f"Status: {status_value}" + (f"  (PID {pid})" if pid else "")
                         self._nach(self.automation_status_lbl.configure, text=state_text)
                 if not payload.get("success", False):
-                    error = next((e.get("message", "API-Fehler") for e in payload.get("events", [])
-                                  if e.get("event") == "error"), "API-Fehler")
+                    error = next((e["message"] for e in payload.get("events", [])
+                                  if e.get("message") and e.get("status") not in {"ok", "success"}), "API-Fehler")
                     self._nach(self._verlauf_schreiben, f"❌ {error}\n", "rot")
             except json.JSONDecodeError:
                 self._nach(self._verlauf_schreiben, "❌ Ungültige JSON-Antwort der API.\n", "rot")

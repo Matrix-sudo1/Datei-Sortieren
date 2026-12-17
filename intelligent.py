@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Deterministic intelligent classification for Datei-Sortierer v9.0.
+"""Deterministic intelligent classification for Datei-Sortierer.
 
 This module proposes categories only. It never moves, renames or deletes files.
 The existing Bash engine remains authoritative for actual sorting.
 """
 from __future__ import annotations
 
+from fnmatch import fnmatchcase
 import mimetypes
+import os
+import tempfile
 import re
 import json
 from datetime import datetime, timezone
@@ -93,11 +96,35 @@ MIME_HINTS = {
     "application/vnd.openxmlformats-officedocument.presentationml.presentation": "Praesentation",
 }
 
-def rules_path(folder: str | Path) -> Path:
+def state_directory(folder: str | Path) -> Path:
     root = Path(folder).expanduser().resolve()
     if not root.is_dir():
         raise ValueError(f"folder not found: {root}")
-    return root / ".datei-sortierer" / RULES_FILE_NAME
+    directory = root / ".datei-sortierer"
+    if is_link(directory) or (directory.exists() and not directory.is_dir()):
+        raise ValueError(f"invalid state directory: {directory}")
+    return directory
+
+
+def is_link(path: Path) -> bool:
+    return path.is_symlink() or getattr(path, "is_junction", lambda: False)()
+
+
+def write_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, ensure_ascii=False, indent=2)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+
+def rules_path(folder: str | Path) -> Path:
+    return state_directory(folder) / RULES_FILE_NAME
 
 
 def _validate_rule(rule: dict, categories: dict[str, set[str]]) -> dict:
@@ -111,14 +138,18 @@ def _validate_rule(rule: dict, categories: dict[str, set[str]]) -> dict:
         raise ValueError("invalid rule id")
     if source not in {"extension", "mime", "filename_token"}:
         raise ValueError("invalid rule source")
-    if not RULE_PATTERN_RE.fullmatch(pattern):
+    if source == "extension":
+        pattern = pattern.removeprefix(".")
+    if (not RULE_PATTERN_RE.fullmatch(pattern)
+            or (source in {"extension", "filename_token"} and not TOKEN_RE.fullmatch(pattern.lower()))
+            or (source == "mime" and not re.fullmatch(r"[^/\s]+/[^/\s]+", pattern))):
         raise ValueError("invalid rule pattern")
     if category != "Sonstiges" and category not in categories:
         raise ValueError(f"unknown rule category: {category}")
     return {
         "id": rule_id,
         "source": source,
-        "pattern": pattern.lower() if source != "mime" else pattern.lower(),
+        "pattern": pattern.lower(),
         "category": category,
         "enabled": bool(rule.get("enabled", True)),
         "created_at": str(rule.get("created_at") or datetime.now(timezone.utc).isoformat()),
@@ -127,6 +158,8 @@ def _validate_rule(rule: dict, categories: dict[str, set[str]]) -> dict:
 
 def load_learning_rules(folder: str | Path, categories: dict[str, set[str]]) -> list[dict]:
     path = rules_path(folder)
+    if is_link(path):
+        raise ValueError(f"invalid learning rules path: {path}")
     if not path.exists():
         return []
     try:
@@ -140,13 +173,9 @@ def load_learning_rules(folder: str | Path, categories: dict[str, set[str]]) -> 
 
 def save_learning_rules(folder: str | Path, rules: list[dict], categories: dict[str, set[str]]) -> Path:
     path = rules_path(folder)
-    path.parent.mkdir(mode=0o700, exist_ok=True)
     normalized = [_validate_rule(rule, categories) for rule in rules]
     payload = {"version": RULES_VERSION, "rules": normalized}
-    tmp = path.with_name("." + path.name + "." + str(__import__("os").getpid()) + ".tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    __import__("os").chmod(tmp, 0o600)
-    __import__("os").replace(tmp, path)
+    write_json(path, payload)
     return path
 
 
@@ -191,7 +220,7 @@ def _rule_match(file_path: Path, mime: str | None, rule: dict) -> bool:
         return file_path.suffix.lower().lstrip(".") == pattern
     if rule["source"] == "mime":
         return bool(mime and mime.lower() == pattern)
-    return pattern in {token.lower() for token in TOKEN_RE.findall(file_path.stem)}
+    return pattern in TOKEN_RE.findall(file_path.stem.lower())
 
 
 def _apply_learning_rule(file_path: Path, mime: str | None, rules: list[dict]) -> dict | None:
@@ -211,23 +240,60 @@ def _apply_learning_rule(file_path: Path, mime: str | None, rules: list[dict]) -
     }
 
 
-def load_categories(config_path: str | Path = DEFAULT_CONFIG) -> dict[str, set[str]]:
-    path = Path(config_path).expanduser()
-    if not path.is_file():
-        raise ValueError(f"config not found: {path}")
-    categories: dict[str, set[str]] = {}
-    for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+MAX_CONFIG_SIZE = 1024 * 1024
+CATEGORY_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+EXT_RE = re.compile(r"^[A-Za-z0-9]+$")
+
+
+def read_config(path: str) -> tuple[list[dict], list[str]]:
+    file_path = Path(path).expanduser()
+    if not file_path.is_file():
+        raise ValueError(f"config not found: {file_path}")
+    if file_path.stat().st_size > MAX_CONFIG_SIZE:
+        raise ValueError("config file is too large")
+    categories = []
+    errors = []
+    text = file_path.read_text(encoding="utf-8")
+    known_names = set()
+    known_extensions = set()
+    for number, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
+        if not line or line.startswith("#"):
             continue
-        name, values = line.split("=", 1)
+        if "=" not in line:
+            errors.append(f"line {number}: missing '='")
+            continue
+        name, extensions = line.split("=", 1)
         name = name.strip()
-        extensions = {x.lower().lstrip(".") for x in values.split() if x}
-        if name and extensions:
-            categories[name] = extensions
-    if not categories:
-        raise ValueError(f"config contains no categories: {path}")
-    return categories
+        exts = extensions.split()
+        if not CATEGORY_RE.fullmatch(name) or name in {".", ".."}:
+            errors.append(f"line {number}: invalid category '{name}'")
+            continue
+        if not exts or any(not EXT_RE.fullmatch(ext) for ext in exts):
+            errors.append(f"line {number}: invalid extensions for '{name}'")
+            continue
+        if name in known_names:
+            errors.append(f"line {number}: duplicate category '{name}'")
+            continue
+        keys = {ext.lower() for ext in exts}
+        if known_extensions & keys:
+            errors.append(f"line {number}: extension assigned to multiple categories")
+            continue
+        known_names.add(name)
+        known_extensions.update(keys)
+        categories.append({"category": name, "extensions": exts})
+    if not categories and not errors:
+        errors.append("config contains no categories")
+    return categories, errors
+
+
+def load_categories(config_path: str | Path = DEFAULT_CONFIG) -> dict[str, set[str]]:
+    categories, errors = read_config(str(config_path))
+    if errors:
+        raise ValueError("; ".join(errors))
+    return {entry["category"]: {ext.lower() for ext in entry["extensions"]}
+            for entry in categories}
+
 
 def _mime_category(mime: str | None, categories: dict[str, set[str]]) -> str | None:
     if not mime:
@@ -308,15 +374,34 @@ def iter_files(folder: str | Path, recursive: bool = False) -> Iterable[Path]:
     root = Path(folder).expanduser().resolve()
     if not root.is_dir():
         raise ValueError(f"folder not found: {root}")
-    iterator = root.rglob("*") if recursive else root.iterdir()
-    for path in sorted(iterator, key=lambda p: str(p).lower()):
-        if path.is_file() and not path.is_symlink():
-            yield path
+    ignore = DEFAULT_CONFIG.with_name("ignore.txt")
+    patterns = []
+    if ignore.is_file():
+        patterns = [line for line in ignore.read_text(encoding="utf-8").splitlines()
+                    if line.strip() and not line.startswith("#")]
+
+    def allowed(name: str) -> bool:
+        return not name.startswith(".") and not any(fnmatchcase(name, pat) for pat in patterns)
+
+    def fail(exc: OSError) -> None:
+        raise exc
+
+    for directory, dirs, names in os.walk(root, onerror=fail):
+        base = Path(directory)
+        dirs[:] = sorted(d for d in dirs if recursive and allowed(d + "/") and not is_link(base / d))
+        for name in sorted(names, key=lambda value: (value.lower(), value)):
+            path = base / name
+            if allowed(name) and not is_link(path) and path.is_file():
+                yield path
+
 
 def classify_folder(folder: str | Path, categories: dict[str, set[str]], recursive: bool = False, learning_rules: list[dict] | None = None) -> list[dict]:
+    root = Path(folder).expanduser().resolve()
     results = []
-    for path in iter_files(folder, recursive):
+    for path in iter_files(root, recursive):
         result = classify_file(path, categories, learning_rules)
+        if path.parent == root / result["category"]:
+            continue
         result = build_decision(result)
         result["source"] = str(path)
         results.append(result)

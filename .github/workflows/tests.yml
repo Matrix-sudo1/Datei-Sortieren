@@ -19,5 +19,21 @@ jobs:
         run: bash tests/test_regression.sh
       - name: Run release hardening tests
         run: bash tests/test_phase10_release_hardening.sh
-      - name: Verify API syntax
-        run: python3 -m py_compile api.py
+      - name: Check undo, duplicates and cron with fixtures
+        run: |
+          bash tests/test_recovery.sh
+          bash tests/test_cron.sh
+      - name: Run integration and GUI worker tests
+        run: |
+          python3 tests/test_sorting.py -v
+          python3 tests/test_gui_worker.py
+
+  windows-tests:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test Windows paths and GUI actions with Git Bash
+        run: |
+          python tests/test_sorting.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/test_gui_worker.py
