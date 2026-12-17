@@ -73,3 +73,19 @@ with tempfile.TemporaryDirectory() as folder:
     app.config_text.insert.assert_called_once_with(
         "1.0", (ROOT / "config.txt").read_text(encoding="utf-8"))
 print("GUI intelligent copy, rules and config passed.")
+
+with tempfile.TemporaryDirectory() as folder:
+    source = Path(folder) / "keep.jpg"
+    source.touch()
+    done = threading.Event()
+
+    def cancel_when_ready(busy):
+        if busy:
+            DateiSortiererApp._abbrechen(app)
+
+    app._buttons_sperren.side_effect = cancel_when_ready
+    DateiSortiererApp._api_aktion(app, ["sort", folder], "SORTIERUNG", done.set)
+    assert done.wait(20), app._verlauf_schreiben.call_args_list
+    assert "abgebrochen" in app.status_unten.configure.call_args.kwargs["text"]
+    assert source.is_file() and app._abbruch_pfad is None
+print("GUI cancellation passed.")

@@ -457,6 +457,21 @@ ist_ignoriert() {
   return 1
 }
 
+ordner_ignoriert() {
+  local REST="$1"
+  while [[ $REST == */* ]]; do
+    ist_ignoriert "${REST%%/*}/" && return 0
+    REST=${REST#*/}
+  done
+  return 1
+}
+
+# Stop only between files. Finish the journal for every completed move.
+abbruch_angefordert() {
+  [[ -n $DATEI_SORTIERER_STOP && -f $DATEI_SORTIERER_STOP ]] || return 1
+  ABBRUCH=true
+}
+
 # ============================================
 #  KATEGORIEN LADEN  (OPT: EXT_MAP für O(1))
 # ============================================
@@ -869,7 +884,7 @@ sortiere_ordner() {
   fi
   local -A VORSCHAU_ZIELE=()
   local LOGDATEI="$ORDNER/.sortier_log.txt"
-  local DATUM_LOG VERSCHOBEN=0 SONSTIGES=0 IGNORIERT=0 FEHLER_ANZ=0
+  local DATUM_LOG VERSCHOBEN=0 SONSTIGES=0 IGNORIERT=0 FEHLER_ANZ=0 ABBRUCH=false
   DATUM_LOG=$(date '+%d.%m.%Y %H:%M')
 
   if $DRYRUN; then
@@ -900,6 +915,7 @@ sortiere_ordner() {
     mapfile -d '' -t PLAN < "$INTELLIGENT_PLAN" || return 1
     # Check every record before the first move.
     for ((J=0; J<${#PLAN[@]}; J+=3)); do
+      abbruch_angefordert && break
       PLAN_SOURCE=${PLAN[J]}
       if ! pfad_im_ordner "$PLAN_SOURCE" "$ORDNER" ||
          { ! $UNTERORDNER && [[ ${PLAN_SOURCE%/*} != "$ORDNER" ]]; } ||
@@ -910,6 +926,7 @@ sortiere_ordner() {
       fi
     done
     for ((J=0; J<${#PLAN[@]}; J+=3)); do
+      abbruch_angefordert && break
       PLAN_SOURCE=${PLAN[J]}
       PLAN_CATEGORY=${PLAN[J+1]}
       PLAN_SIG=${PLAN[J+2]}
@@ -935,14 +952,11 @@ sortiere_ordner() {
       return 1
     fi
     while IFS= read -r -d '' DATEI; do
-      local REST="${DATEI#"$ORDNER"/}"
-      while [[ $REST == */* ]]; do
-        if ist_ignoriert "${REST%%/*}/"; then
-          IGNORIERT=$((IGNORIERT+1))
-          continue 2
-        fi
-        REST=${REST#*/}
-      done
+      abbruch_angefordert && break
+      if ordner_ignoriert "${DATEI#"$ORDNER"/}"; then
+        IGNORIERT=$((IGNORIERT+1))
+        continue
+      fi
       local RET
       sortiere_datei "$DATEI" "$ORDNER" "$DRYRUN" "${LOGDATEI}.pending" "$NACH_DATUM" "$DATUM_LOG"
       RET=$?
@@ -957,6 +971,7 @@ sortiere_ordner() {
   else
     shopt -s nullglob
     for DATEI in "$ORDNER"/*; do
+      abbruch_angefordert && break
       [ -f "$DATEI" ] || continue
       local RET
       sortiere_datei "$DATEI" "$ORDNER" "$DRYRUN" "${LOGDATEI}.pending" "$NACH_DATUM" "$DATUM_LOG"
@@ -975,6 +990,12 @@ sortiere_ordner() {
   if $DRYRUN; then
     echo -e "${BLAU}Vorschau: $VERSCHOBEN sortiert, $SONSTIGES Sonstiges, $IGNORIERT ignoriert.${RESET}"
   else
+    if $ABBRUCH; then
+      journal_commit "$LOGDATEI" || return 1
+      echo "Sortierung abgebrochen."
+      json_event "summary" status "cancelled" message "Abgebrochen. Bereits verschobene Dateien stehen im Undo-Journal."
+      return 130
+    fi
     echo -e "${GRUEN}Fertig! $VERSCHOBEN sortiert, $SONSTIGES Sonstiges, $IGNORIERT ignoriert.${RESET}"
     [ $FEHLER_ANZ -gt 0 ] && echo -e "${ROT}Fehler: $FEHLER_ANZ${RESET}"
     echo -e "${GELB}Tipps: --undo | --log | --watch | --bericht${RESET}"
@@ -1034,18 +1055,20 @@ LOGDATEI="$ZIEL/.sortier_log.txt"
 # ============================================
 #  WATCH-MODUS
 # ============================================
-watch_signatur() {
-  local DATEI="$1"
-  stat -c '%s:%Y' "$DATEI" 2>/dev/null ||
-    stat -f '%z:%m' "$DATEI" 2>/dev/null ||
-    echo unknown
+watch_dateien() {
+  if $UNTERORDNER; then
+    find "$ZIEL" -mindepth 1 -type d -name '.*' -prune -o -type f ! -name '.*' -print0
+  else
+    find "$ZIEL" -mindepth 1 -maxdepth 1 -type f ! -name '.*' -print0
+  fi
 }
 
 watch_verarbeite_datei() {
   local DATEI="$1"
   local NAME="${DATEI##*/}"
-  [ -f "$DATEI" ] || return 0
-  [ "$NAME" = ".sortier_log.txt" ] && return 0
+  [[ -f $DATEI && ! -L $DATEI && ! -L $LOGDATEI ]] || return 0
+  pfad_im_ordner "$DATEI" "$ZIEL" || return 0
+  ordner_ignoriert "${DATEI#"$ZIEL"/}" && return 0
   echo -e "${CYAN}[$(date '+%H:%M:%S')] $NAME${RESET}"
   local DATUM_LOG RET
   DATUM_LOG=$(date '+%d.%m.%Y %H:%M')
@@ -1057,28 +1080,27 @@ watch_verarbeite_datei() {
 
 watch_polling() {
   echo -e "${GELB}Polling-Modus (alle ${WATCH_INTERVAL}s)${RESET}"; echo ""
-  declare -A BEKANNTE_DATEIEN
-  shopt -s nullglob
-  for DATEI in "$ZIEL"/*; do
-    [ -f "$DATEI" ] && BEKANNTE_DATEIEN["$DATEI"]="$(watch_signatur "$DATEI")"
-  done
-  shopt -u nullglob
+  local DATEI SIGNATUR
+  local -A BEKANNTE_DATEIEN=() AKTUELL=()
+  while IFS= read -r -d '' DATEI; do
+    BEKANNTE_DATEIEN["$DATEI"]="$(datei_signatur "$DATEI")"
+  done < <(watch_dateien)
   echo -e "${CYAN}${#BEKANNTE_DATEIEN[@]} bestehende Datei(en) ignoriert.${RESET}"
 
   while true; do
     sleep "$WATCH_INTERVAL"
-    shopt -s nullglob
-    for DATEI in "$ZIEL"/*; do
-      [ -f "$DATEI" ] || continue
-      [ "${DATEI##*/}" = ".sortier_log.txt" ] && continue
-      SIGNATUR="$(watch_signatur "$DATEI")"
-      if [ -z "${BEKANNTE_DATEIEN[$DATEI]+x}" ] || [ "${BEKANNTE_DATEIEN[$DATEI]}" != "$SIGNATUR" ]; then
+    AKTUELL=()
+    while IFS= read -r -d '' DATEI; do
+      SIGNATUR=$(datei_signatur "$DATEI") || continue
+      if [[ ${BEKANNTE_DATEIEN[$DATEI]:-} != "$SIGNATUR" ]]; then
         watch_verarbeite_datei "$DATEI"
-        BEKANNTE_DATEIEN["$DATEI"]="$(watch_signatur "$DATEI")"
       fi
+      [[ -f $DATEI ]] && AKTUELL["$DATEI"]="$SIGNATUR"
+    done < <(watch_dateien)
+    BEKANNTE_DATEIEN=()
+    for DATEI in "${!AKTUELL[@]}"; do
+      BEKANNTE_DATEIEN["$DATEI"]="${AKTUELL[$DATEI]}"
     done
-    shopt -u nullglob
-    echo -ne "${GELB}.${RESET}"
   done
 }
 
@@ -1088,20 +1110,23 @@ watch_inotify() {
   local LETZTES_EREIGNIS=0
   local RELATIVE EVENT_PATH EVENT_TYPE
 
-  # -m: dauerhaft lauschen, -r: Unterordner mitbeobachten.
-  # Nur Dateien direkt im Wurzelordner werden verarbeitet; Dateien in
-  # Zielkategorien erzeugen dadurch keine Sortierschleife.
+  # Watch nested paths only when requested. The common sorting function
+  # skips files already in their target directory, including our own moves.
   while true; do
     EVENT_PATH=""; EVENT_TYPE=""
     if IFS='|' read -r -t 1 EVENT_PATH EVENT_TYPE; then
       [ -n "$EVENT_PATH" ] || continue
+      if [[ $EVENT_TYPE == *'|'* ]]; then
+        EVENT_PATH+="|${EVENT_TYPE%|*}"
+        EVENT_TYPE=${EVENT_TYPE##*|}
+      fi
       case "$EVENT_TYPE" in
         *CLOSE_WRITE*|*MOVED_TO*|*CREATE*)
           case "$EVENT_PATH" in
             "$ZIEL"/*)
               RELATIVE="${EVENT_PATH#"$ZIEL"/}"
-              [[ "$RELATIVE" == */* ]] && continue
-              [ "${RELATIVE##*/}" = ".sortier_log.txt" ] && continue
+              if ! $UNTERORDNER && [[ "$RELATIVE" == */* ]]; then continue; fi
+              [[ $RELATIVE == .* || $RELATIVE == */.* ]] && continue
               AUSSTEHEND["$EVENT_PATH"]=1
               LETZTES_EREIGNIS=$(date +%s)
               ;;
@@ -1188,7 +1213,7 @@ if $DUPLIKATE; then
     PATHS[idx]="$DATEI"
     NEXT[idx]=${HASH_MAP[$HASH]:--1}
     HASH_MAP[$HASH]=$idx
-  done < <(find "$ZIEL" -type d \( -name .datei-sortierer -o -path "$ZIEL/Duplikate" \) -prune -o -type f -print0 2>/dev/null)
+  done < <(find "$ZIEL" -mindepth 1 -type d \( -name '.*' -o -path "$ZIEL/Duplikate" \) -prune -o -type f ! -name '.*' -print0 2>/dev/null)
 
   DUPLIKAT_GRUPPEN=0
   for HASH in "${!HASH_MAP[@]}"; do

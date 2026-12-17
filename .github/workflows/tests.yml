@@ -14,7 +14,7 @@ jobs:
   bash-tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Run regression tests
         run: bash tests/test_regression.sh
       - name: Run release hardening tests
@@ -23,6 +23,7 @@ jobs:
         run: |
           bash tests/test_recovery.sh
           bash tests/test_cron.sh
+          bash tests/test_watch.sh
       - name: Run integration and GUI worker tests
         run: |
           python3 tests/test_sorting.py -v
@@ -31,7 +32,7 @@ jobs:
   windows-tests:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Test Windows paths and GUI actions with Git Bash
         run: |
           python tests/test_sorting.py -v

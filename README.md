@@ -10,6 +10,7 @@ In Version 9.2.1 bleibt die Aktionsleiste auch bei 920 × 640 Pixeln sichtbar. D
 - Beim erneuten Sortieren mit Unterordnern bleiben Dateien im passenden Zielordner an ihrem Platz. Versteckte Dateien und Ordner mit führendem Punkt, darunter `.git` und `.datei-sortierer`, werden ausgelassen.
 - Bei Namenskonflikten folgen auf `Bild.jpg` die Namen `Bild_1.jpg`, `Bild_2.jpg` usw. Die normale Vorschau reserviert diese Namen bereits für den jeweiligen Durchlauf.
 - Für `--bericht DATEI` einen freien Dateinamen wählen. Ein vorhandener Bericht wird nicht überschrieben.
+- Während der Sortierung wechselt „Alle sortieren“ zu „Abbrechen“. Beim Abbruch wird die aktuelle Datei fertig verarbeitet. Bereits verschobene Dateien lassen sich mit der Funktion „Rückgängig“ zurückholen.
 - Die Vorschau lässt sich nicht mit `--undo`, `--watch` oder Änderungen am Zeitplan kombinieren. Unbekannte Optionen führen zum Abbruch.
 
 ## Oberfläche 9.2.0
@@ -214,6 +215,7 @@ bash tests/test_regression.sh
 bash tests/test_phase10_release_hardening.sh
 bash tests/test_recovery.sh
 bash tests/test_cron.sh
+bash tests/test_watch.sh
 python3 tests/test_sorting.py -v
 python3 tests/test_gui_worker.py
 ```
@@ -258,6 +260,7 @@ Datei-Sortierer/
 │   ├── test_phase10_release_hardening.sh
 │   ├── test_recovery.sh
 │   ├── test_cron.sh
+│   ├── test_watch.sh
 │   ├── test_sorting.py
 │   ├── test_gui_worker.py
 │   └── test_layout.py
@@ -300,14 +303,14 @@ Unter Linux mit `/proc` kann die JSON-API den Watch-Modus als Hintergrundprozess
 Beispiele:
 
 ```bash
-python3 api.py automation-start ~/Downloads --interval 10
+python3 api.py automation-start ~/Downloads --recursive --interval 10
 python3 api.py automation-status ~/Downloads
 python3 api.py automation-pause ~/Downloads
 python3 api.py automation-resume ~/Downloads
 python3 api.py automation-stop ~/Downloads
 ```
 
-Die GUI enthält dafür einen eigenen **Automation**-Tab. Der bestehende Sortierkern bleibt unverändert die zentrale Quelle für Sortierentscheidungen.
+Mit `--recursive` (Bash `--unterordner`) erfasst die Überwachung auch Unterordner. Bereits vorhandene Dateien bleiben beim Start der regelmäßigen Prüfung liegen. Die GUI enthält dafür einen eigenen **Automation**-Tab. Der bestehende Sortierkern bleibt unverändert die zentrale Quelle für Sortierentscheidungen.
 
 Die Zustandsdatei enthält nur PID, Status, Zielordner, Optionen und Startzeit. Sie wird mit restriktiven Dateirechten geschrieben und atomar ersetzt.
 

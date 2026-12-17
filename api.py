@@ -277,6 +277,15 @@ def automation_start(folder: str, options: dict) -> tuple[bool, dict]:
     if current.get("status") in {"running", "paused"}:
         return False, current
 
+    if options.get("profile"):
+        if not CATEGORY_RE.fullmatch(options["profile"]):
+            raise ValueError("invalid profile name")
+        load_categories(ROOT / "profile" / f"{options['profile']}.txt")
+    if options.get("config"):
+        load_categories(options["config"])
+    if options.get("ignore") and not Path(options["ignore"]).is_file():
+        raise ValueError("ignore file not found")
+
     root = str(Path(folder).expanduser().resolve())
     args = [root, "--watch"]
     if options.get("recursive"):

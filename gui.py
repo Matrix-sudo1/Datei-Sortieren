@@ -12,7 +12,8 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 import subprocess, threading, os, platform, re, json, sys
 from pathlib import Path
 
-from api import _find_bash
+from tempfile import TemporaryDirectory
+from api import _find_bash, _to_bash_path
 
 # ============================================
 #  THEMES
@@ -142,7 +143,8 @@ class DateiSortiererApp:
 
         self._lock            = threading.Lock()
         self._laeuft          = False
-        self.aktiver_proc     = None
+        self._abbruch_pfad    = None
+        self._schliessen      = False
         self._vorschau_laeuft = False
         self._vorschau_lock   = threading.Lock()
         self._log_zeilen      = 0   # Instanz-Variable (nicht Klassen-Variable!)
@@ -537,13 +539,6 @@ class DateiSortiererApp:
             command=self._reset)
         self.reset_btn.pack(side="left")
 
-        self.abbruch_btn = tk.Button(
-            btn_leiste, text="⬛  Abbrechen",
-            font=FONT_BTN, bg=F["rot"], fg=F["btn_text"],
-            activebackground="#075e57", activeforeground=F["btn_text"],
-            relief="flat", cursor="hand2", pady=9,
-            command=self._abbrechen)
-
     def _tabelle_scroll(self, e=None):
         try: self.tabelle_canvas.configure(scrollregion=self.tabelle_canvas.bbox("all"))
         except tk.TclError: pass
@@ -634,14 +629,12 @@ class DateiSortiererApp:
                     except tk.TclError: pass
             self.intelligent_sort_btn.configure(state="normal" if not sperren and any(
                 row["decision"] != "leave" for row in self._intelligent_rows) else "disabled")
-            if sperren:
+            if sperren and self._abbruch_pfad:
+                self.start_btn.configure(text="Abbrechen", command=self._abbrechen, state="normal", bg=F["rot"])
+            elif sperren:
                 self.start_btn.configure(text="⏳  Läuft...")
-                if self.aktiver_proc:
-                    self.abbruch_btn.pack(side="left", fill="x", expand=True, padx=(6,0))
             else:
-                self.start_btn.configure(text="Alle sortieren")
-                try: self.abbruch_btn.pack_forget()
-                except tk.TclError: pass
+                self.start_btn.configure(text="Alle sortieren", command=self._sortieren_starten, bg=F["start"])
         except tk.TclError: pass
 
     # ------------------------------------------
@@ -1499,11 +1492,13 @@ class DateiSortiererApp:
         self._api_aktion(args, "SORTIERUNG", callback=self._vorschau_laden)
 
     def _abbrechen(self):
-        if self.aktiver_proc and self.laeuft:
+        if self.laeuft and self._abbruch_pfad:
             try:
-                self.aktiver_proc.terminate()
-                self._verlauf_schreiben("\n⬛ Abgebrochen!\n", "gelb")
-            except Exception: pass
+                self._abbruch_pfad.touch()
+                self.start_btn.configure(text="Stoppe …", state="disabled")
+                self.status_unten.configure(text="Abbruch nach der aktuellen Datei …")
+            except OSError as exc:
+                messagebox.showerror("Abbruch fehlgeschlagen", str(exc))
 
     def _reset(self):
         if self.laeuft or self._vorschau_laeuft or self._intelligent_laeuft: return
@@ -1540,6 +1535,17 @@ class DateiSortiererApp:
 
     def _api_aktion(self, args, label, callback=None):
         if self.laeuft: return
+        temp = None
+        env = os.environ.copy()
+        env.pop("DATEI_SORTIERER_STOP", None)
+        if args[0] in {"sort", "intelligent-sort"}:
+            try:
+                temp = TemporaryDirectory(prefix=".sortieren-")
+            except OSError as exc:
+                messagebox.showerror("Temporärer Ordner fehlt", str(exc))
+                return
+            self._abbruch_pfad = Path(temp.name) / "stop"
+            env["DATEI_SORTIERER_STOP"] = _to_bash_path(str(self._abbruch_pfad))
         self.laeuft = True
         self._buttons_sperren(True)
         self.activity.start()
@@ -1551,7 +1557,7 @@ class DateiSortiererApp:
             payload = None
             try:
                 proc = subprocess.run(
-                    [sys.executable, self.api_pfad] + args,
+                    [sys.executable, self.api_pfad] + args, env=env,
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     text=True, encoding="utf-8", errors="replace", check=False)
                 returncode = proc.returncode
@@ -1576,7 +1582,7 @@ class DateiSortiererApp:
                         pid = event.get("pid")
                         state_text = f"Status: {status_value}" + (f"  (PID {pid})" if pid else "")
                         self._nach(self.automation_status_lbl.configure, text=state_text)
-                if not payload.get("success", False):
+                if not payload.get("success", False) and payload.get("exit_code") != 130:
                     error = next((e["message"] for e in payload.get("events", [])
                                   if e.get("message") and e.get("status") not in {"ok", "success"}), "API-Fehler")
                     self._nach(self._verlauf_schreiben, f"❌ {error}\n", "rot")
@@ -1586,11 +1592,15 @@ class DateiSortiererApp:
                 self._nach(self._verlauf_schreiben, f"❌ API-Fehler: {e}\n", "rot")
             finally:
                 def finish():
+                    self._abbruch_pfad = None
+                    if temp is not None:
+                        temp.cleanup()
                     self.laeuft = False
                     self.activity.stop()
                     self._buttons_sperren(False)
                     ok = bool(returncode == 0 and payload and payload.get("success"))
-                    result = "abgeschlossen" if ok else "fehlgeschlagen"
+                    cancelled = (payload or {}).get("exit_code") == 130
+                    result = "abgebrochen" if cancelled else "abgeschlossen" if ok else "fehlgeschlagen"
                     counts = {}
                     for event in (payload or {}).get("events", []):
                         if event.get("event") == "move" and event.get("status") == "ok":
@@ -1601,8 +1611,11 @@ class DateiSortiererApp:
                         self._zeige_statistiken(counts)
                         detail = f" · {sum(counts.values())} Datei(en) verarbeitet"
                     self.status_unten.configure(text=f"{label} {result}{detail}")
-                    self._verlauf_schreiben(f"{label} {result}{detail}\n", "gruen" if ok else "rot")
-                    if ok and callback:
+                    tag = "gelb" if cancelled else "gruen" if ok else "rot"
+                    self._verlauf_schreiben(f"{label} {result}{detail}\n", tag)
+                    if self._schliessen is True:
+                        self._beenden()
+                    elif (ok or cancelled) and callback:
                         callback()
                 self._nach(finish)
 
@@ -1619,14 +1632,13 @@ class DateiSortiererApp:
 
     def _beenden(self):
         if self.laeuft:
-            if not messagebox.askyesno("Beenden", "Prozess läuft noch.\nTrotzdem beenden?"): return
-            if self.aktiver_proc:
-                try:
-                    self.aktiver_proc.terminate()
-                    self.aktiver_proc.wait(timeout=3)
-                except Exception:
-                    try: self.aktiver_proc.kill()
-                    except Exception: pass
+            if self._abbruch_pfad:
+                if messagebox.askyesno("Beenden", "Nach der aktuellen Datei abbrechen und das Fenster schließen?"):
+                    self._schliessen = True
+                    self._abbrechen()
+            else:
+                messagebox.showinfo("Aktion läuft", "Bitte warte, bis die laufende Aktion abgeschlossen ist.")
+            return
         self._zerstoert = True
         self.root.destroy()
 
