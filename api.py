@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Stable JSON adapter for Datei-Sortierer v9.1.0.
+"""Stable JSON adapter for Datei-Sortierer.
 
-The Bash script remains the single source of truth for sorting behaviour.
-This module exposes structured JSON for GUI and automation clients.
+The GUI and command line share the same command dispatcher. Windows uses
+native filesystem operations, while Linux and macOS use the Bash engine.
 """
 from __future__ import annotations
 
@@ -18,48 +18,18 @@ import shutil
 from pathlib import Path
 import signal
 import time
+from appinfo import config_path as default_config
+import history
 
-from intelligent import (classify_folder, load_categories, confidence_policy, load_learning_rules, add_learning_rule, remove_learning_rule, set_learning_rule_enabled, rules_path)
+from intelligent import (
+    CATEGORY_RE, MAX_CONFIG_SIZE, add_learning_rule, classify_folder, is_link,
+    load_categories, load_learning_rules, read_config, remove_learning_rule,
+    rules_path, set_learning_rule_enabled, state_directory, write_json,
+)
 
 API_VERSION = "1"
 ROOT = Path(__file__).resolve().parent
 ENGINE = ROOT / "datei_sortieren.sh"
-
-MAX_CONFIG_SIZE = 1024 * 1024
-CATEGORY_RE = re.compile(r"^[A-Za-z0-9_-]+$")
-EXT_RE = re.compile(r"^[A-Za-z0-9]+$")
-
-
-def read_config(path: str) -> tuple[list[dict], list[str]]:
-    file_path = Path(path).expanduser()
-    if not file_path.is_file():
-        raise ValueError(f"config not found: {file_path}")
-    if file_path.stat().st_size > MAX_CONFIG_SIZE:
-        raise ValueError("config file is too large")
-    categories = []
-    errors = []
-    text = file_path.read_text(encoding="utf-8")
-    for number, raw in enumerate(text.splitlines(), 1):
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        if "=" not in line:
-            errors.append(f"line {number}: missing '='")
-            continue
-        name, extensions = line.split("=", 1)
-        name = name.strip()
-        exts = extensions.split()
-        if not CATEGORY_RE.fullmatch(name) or name in {".", ".."}:
-            errors.append(f"line {number}: invalid category '{name}'")
-            continue
-        if not exts or any(not EXT_RE.fullmatch(ext) for ext in exts):
-            errors.append(f"line {number}: invalid extensions for '{name}'")
-            continue
-        categories.append({"category": name, "extensions": exts})
-    if not categories and not errors:
-        errors.append("config contains no categories")
-    return categories, errors
-
 
 def save_config(path: str, content: str) -> tuple[list[dict], list[str]]:
     if len(content.encode("utf-8")) > MAX_CONFIG_SIZE:
@@ -75,7 +45,7 @@ def save_config(path: str, content: str) -> tuple[list[dict], list[str]]:
     fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=parent)
     tmp = Path(tmp_name)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(content)
             handle.flush()
             os.fsync(handle.fileno())
@@ -107,19 +77,18 @@ class JsonArgumentParser(argparse.ArgumentParser):
         raise ValueError(message)
 
 
-def json_response(success: bool, exit_code: int, events: list[dict]) -> int:
-    print(json.dumps({
+def json_response(success: bool, exit_code: int, events: list[dict]) -> dict:
+    return {
         "api_version": API_VERSION,
         "success": success,
         "exit_code": exit_code,
         "events": events,
-    }, ensure_ascii=False))
-    return 0 if success else 1
+    }
 
 
 def parse_events(stdout: str) -> list[dict]:
     events = []
-    for line in stdout.splitlines():
+    for line in stdout.split("\n"):
         line = line.strip()
         if not line.startswith("{"):
             continue
@@ -134,9 +103,6 @@ def parse_events(stdout: str) -> list[dict]:
 
 def _find_bash() -> str | None:
     """Return a usable Bash executable on Windows and POSIX systems."""
-    bash = shutil.which("bash")
-    if bash:
-        return bash
     if os.name == "nt":
         for candidate in (
             r"C:\Program Files\Git\bin\bash.exe",
@@ -144,7 +110,7 @@ def _find_bash() -> str | None:
         ):
             if os.path.isfile(candidate):
                 return candidate
-    return None
+    return shutil.which("bash")
 
 
 def _to_bash_path(value: str) -> str:
@@ -181,27 +147,24 @@ def _engine_command(args: list[str]) -> list[str] | None:
     return [bash, _to_bash_path(str(ENGINE)), *converted, "--json"]
 
 
-def run_engine(args: list[str]) -> int:
+def run_engine(args: list[str], stop=None) -> dict:
+    code, events = engine_result(args, stop)
+    return json_response(code == 0, code, events)
+
+
+def engine_result(args: list[str], stop=None) -> tuple[int, list[dict]]:
     if not ENGINE.is_file():
-        return json_response(
-            False,
-            127,
-            [{"event": "error", "status": "error",
-              "message": f"Engine not found: {ENGINE}"}],
-        )
+        return 127, [{"event": "error", "status": "error", "message": f"Engine not found: {ENGINE}"}]
 
     command = _engine_command(args)
     if command is None:
-        return json_response(
-            False,
-            126,
-            [{"event": "error", "status": "error",
-              "message": "Bash/Git Bash wurde nicht gefunden. Bitte Git for Windows installieren."}],
-        )
+        return 126, [{"event": "error", "status": "error",
+                      "message": "Bash/Git Bash wurde nicht gefunden. Bitte Git for Windows installieren."}]
 
     try:
         proc = subprocess.run(
             command,
+            env=dict(os.environ, DATEI_SORTIERER_STOP=str(stop)) if stop else None,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -210,11 +173,7 @@ def run_engine(args: list[str]) -> int:
             check=False,
         )
     except OSError as exc:
-        return json_response(
-            False,
-            126,
-            [{"event": "error", "status": "error", "message": str(exc)}],
-        )
+        return 126, [{"event": "error", "status": "error", "message": str(exc)}]
 
     events = parse_events(proc.stdout)
     if not events and proc.returncode != 0:
@@ -224,30 +183,20 @@ def run_engine(args: list[str]) -> int:
             "message": proc.stdout.strip() or "Sortier-Engine fehlgeschlagen.",
         }]
 
-    return json_response(proc.returncode == 0, proc.returncode, events)
+    return proc.returncode, events
 
 
-AUTOMATION_DIR_NAME = ".datei-sortierer"
 AUTOMATION_STATE = "automation.json"
 
 
 def automation_paths(folder: str) -> tuple[Path, Path]:
-    root = Path(folder).expanduser().resolve()
-    if not root.is_dir():
-        raise ValueError(f"folder not found: {root}")
-    state_dir = root / AUTOMATION_DIR_NAME
+    state_dir = state_directory(folder)
     return state_dir, state_dir / AUTOMATION_STATE
 
 
-def write_state(path: Path, state: dict) -> None:
-    path.parent.mkdir(mode=0o700, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
-
-
 def read_state(path: Path) -> dict | None:
+    if is_link(path):
+        raise ValueError(f"invalid state path: {path}")
     if not path.is_file():
         return None
     try:
@@ -258,7 +207,8 @@ def read_state(path: Path) -> dict | None:
 
 
 def pid_alive(pid: int) -> bool:
-    if pid <= 0:
+    # os.kill(pid, 0) can terminate a process on Windows.
+    if sys.platform != "linux" or not 0 < pid <= 2**31 - 1:
         return False
     try:
         os.kill(pid, 0)
@@ -269,7 +219,7 @@ def pid_alive(pid: int) -> bool:
 
 def automation_process_matches(pid: int, folder: str) -> bool:
     """Fail closed unless the PID still belongs to our watch command."""
-    if pid <= 0:
+    if sys.platform != "linux" or pid <= 0:
         return False
     proc_cmdline = Path(f"/proc/{pid}/cmdline")
     try:
@@ -283,12 +233,21 @@ def automation_process_matches(pid: int, folder: str) -> bool:
     engine = str(ENGINE.resolve())
     bash_engine = _to_bash_path(engine)
     return (
-        "--watch" in argv
-        and (engine in argv or bash_engine in argv)
-        and (root in argv or _to_bash_path(root) in argv)
-        and ("bash" in Path(argv[0]).name.lower())
+        len(argv) >= 4
+        and argv[1] in (engine, bash_engine)
+        and argv[2] in (root, _to_bash_path(root))
+        and argv[3] == "--watch"
+        and Path(argv[0]).name == "bash"
     )
 
+
+def watch_pid(state: dict, folder: str) -> int | None:
+    pid = state.get("pid")
+    if type(pid) is not int or state.get("folder") != str(Path(folder).expanduser().resolve()):
+        return None
+    if pid_alive(pid) and automation_process_matches(pid, folder):
+        return pid
+    return None
 
 
 def automation_status(folder: str) -> dict:
@@ -297,8 +256,8 @@ def automation_status(folder: str) -> dict:
     if not state:
         return {"status": "stopped", "message": "no automation state"}
 
-    pid = int(state.get("pid", 0) or 0)
-    if not pid_alive(pid) or not automation_process_matches(pid, state.get("folder") or ""):
+    pid = watch_pid(state, folder)
+    if pid is None:
         try:
             state_path.unlink()
         except FileNotFoundError:
@@ -320,6 +279,15 @@ def automation_start(folder: str, options: dict) -> tuple[bool, dict]:
     if current.get("status") in {"running", "paused"}:
         return False, current
 
+    if options.get("profile"):
+        if not CATEGORY_RE.fullmatch(options["profile"]):
+            raise ValueError("invalid profile name")
+        load_categories(ROOT / "profile" / f"{options['profile']}.txt")
+    if options.get("config"):
+        load_categories(options["config"])
+    if options.get("ignore") and not Path(options["ignore"]).is_file():
+        raise ValueError("ignore file not found")
+
     root = str(Path(folder).expanduser().resolve())
     args = [root, "--watch"]
     if options.get("recursive"):
@@ -336,7 +304,9 @@ def automation_start(folder: str, options: dict) -> tuple[bool, dict]:
         if options.get(key):
             args.extend([flag, str(options[key])])
 
-    log_path = Path(root) / AUTOMATION_DIR_NAME / "automation.log"
+    log_path = state_path.with_name("automation.log")
+    if is_link(log_path):
+        raise ValueError(f"invalid log path: {log_path}")
     log_path.parent.mkdir(mode=0o700, exist_ok=True)
     command = _engine_command(args)
     if command is None:
@@ -353,7 +323,6 @@ def automation_start(folder: str, options: dict) -> tuple[bool, dict]:
             close_fds=True,
         )
     except OSError as exc:
-        log_handle.close()
         return False, {"status": "error", "message": str(exc)}
     finally:
         log_handle.close()
@@ -365,7 +334,11 @@ def automation_start(folder: str, options: dict) -> tuple[bool, dict]:
         "options": options,
         "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
     }
-    write_state(state_path, state)
+    try:
+        write_json(state_path, state)
+    except OSError:
+        proc.terminate()
+        raise
     return True, state
 
 
@@ -374,8 +347,8 @@ def automation_signal(folder: str, action: str) -> tuple[bool, dict]:
     state = read_state(state_path)
     if not state:
         return False, {"status": "stopped", "message": "no automation state"}
-    pid = int(state.get("pid", 0) or 0)
-    if not pid_alive(pid) or not automation_process_matches(pid, state.get("folder") or ""):
+    pid = watch_pid(state, folder)
+    if pid is None:
         try:
             state_path.unlink()
         except FileNotFoundError:
@@ -383,15 +356,22 @@ def automation_signal(folder: str, action: str) -> tuple[bool, dict]:
         return False, {"status": "stopped", "message": "automation process is not the expected watch process"}
 
     signals = {"stop": signal.SIGTERM, "pause": signal.SIGSTOP, "resume": signal.SIGCONT}
-    os.kill(pid, signals[action])
     if action == "stop":
+        # Stop the session's current sleep/inotifywait too. A stopped Bash
+        # must resume before it can handle the pending TERM.
+        if os.getpgid(pid) != pid:
+            raise ValueError("unexpected automation process group")
+        os.killpg(pid, signal.SIGTERM)
+        if state.get("status") == "paused":
+            os.killpg(pid, signal.SIGCONT)
         try:
             state_path.unlink()
         except FileNotFoundError:
             pass
         return True, {"status": "stopped", "pid": pid}
+    os.kill(pid, signals[action])
     state["status"] = "paused" if action == "pause" else "running"
-    write_state(state_path, state)
+    write_json(state_path, state)
     return True, state
 
 
@@ -414,41 +394,45 @@ def automation_profiles() -> list[dict]:
 
 
 def intelligent_report_path(folder: str) -> Path:
-    root = Path(folder).expanduser().resolve()
-    return root / ".datei-sortierer" / "intelligent-report.json"
+    return state_directory(folder) / "intelligent-report.json"
 
 
 def write_intelligent_report(folder: str, report: dict) -> Path:
     path = intelligent_report_path(folder)
-    path.parent.mkdir(mode=0o700, exist_ok=True)
-    tmp = path.with_name("." + path.name + "." + str(os.getpid()) + ".tmp")
-    tmp.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
+    write_json(path, report)
     return path
 
-def intelligent_plan_hash(results: list[dict]) -> str:
+
+def engine_signature(st: os.stat_result) -> str:
+    # Git Bash stat uses the 32-bit volume serial even when Python reports 64 bits.
+    device = st.st_dev & 0xFFFFFFFF if os.name == "nt" else st.st_dev
+    return f"{device}:{st.st_ino}:{st.st_size}:{st.st_mtime_ns // 1_000_000_000}"
+
+
+def intelligent_plan_hash(results: list[dict], signatures: dict | None = None) -> str:
     """Return a deterministic fingerprint for a freshly classified file set."""
     snapshot = []
     for item in results:
-        source = Path(item["source"]).expanduser().resolve()
-        if not source.is_file() or source.is_symlink():
+        source = Path(item["source"])
+        if is_link(source) or not source.is_file() or source.resolve() != source:
             raise ValueError(f"invalid intelligent plan source: {source}")
         st = source.stat()
+        if signatures is not None:
+            signatures[str(source)] = engine_signature(st)
         snapshot.append({
             "source": str(source),
             "category": item.get("category", "Sonstiges"),
             "confidence": item.get("confidence", 0.0),
             "decision": item.get("decision", "leave"),
             "reason": item.get("reason", ""),
-            "signature": f"{st.st_dev}:{st.st_ino}:{st.st_size}:{int(st.st_mtime)}",
+            "signature": f"{st.st_dev}:{st.st_ino}:{st.st_size}:{st.st_mtime_ns}",
         })
     encoded = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = JsonArgumentParser(description="JSON API for Datei-Sortierer v9.1.0")
+    parser = JsonArgumentParser(description="JSON API for Datei-Sortierer")
     sub = parser.add_subparsers(dest="command", required=True)
 
     intelligent = sub.add_parser("intelligent-preview", help="deterministic intelligent classification preview")
@@ -462,6 +446,9 @@ def build_parser() -> argparse.ArgumentParser:
     intelligent_sort.add_argument("--profile")
     intelligent_sort.add_argument("--config")
     intelligent_sort.add_argument("--confirm", action="store_true")
+    intelligent_sort.add_argument("--copy", action="store_true")
+    intelligent_sort.add_argument("--report", action="store_true")
+    intelligent_sort.add_argument("--notify", action="store_true")
     intelligent_sort.add_argument("--include-review", action="store_true")
     intelligent_sort.add_argument("--select", action="append", default=[])
     intelligent_sort.add_argument("--plan-hash")
@@ -485,9 +472,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     undo = sub.add_parser("undo", help="undo the last sort")
     undo.add_argument("folder")
+    undo.add_argument("--through", help="restore the newest entries through this history ID")
+    sub.add_parser("history", help="list available undo stages").add_argument("folder")
 
     log = sub.add_parser("log", help="read the last journal")
     log.add_argument("folder")
+
+    cron = sub.add_parser("cronjob")
+    cron.add_argument("folder")
+    cron.add_argument("time")
+    sub.add_parser("cronjob-list")
+    sub.add_parser("cronjob-remove")
 
     config = sub.add_parser("config", help="read and validate a config file")
     config.add_argument("file")
@@ -506,6 +501,7 @@ def build_parser() -> argparse.ArgumentParser:
     automation.add_argument("--ignore")
     automation.add_argument("--notify", action="store_true")
     automation.add_argument("--interval", type=int, default=10)
+    automation.add_argument("--daily", help="Windows only, daily local time HH:MM")
 
     for command in ("automation-status", "automation-stop", "automation-pause", "automation-resume"):
         action = sub.add_parser(command)
@@ -533,10 +529,17 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main() -> int:
+def dispatch(argv=None, *, progress=None, stop=None) -> dict:
+    try:
+        return _dispatch(argv, progress, stop)
+    except (OSError, ValueError, RuntimeError) as exc:
+        return json_response(False, 2, [{"event": "error", "status": "error", "message": str(exc)}])
+
+
+def _dispatch(argv, progress, stop) -> dict:
     parser = build_parser()
     try:
-        ns = parser.parse_args()
+        ns = parser.parse_args(argv)
     except ValueError as exc:
         return json_response(
             False,
@@ -554,12 +557,18 @@ def main() -> int:
                 if not CATEGORY_RE.fullmatch(profile):
                     raise ValueError("invalid profile name")
                 config_path = str(ROOT / "profile" / f"{profile}.txt")
-            categories = load_categories(config_path or str(ROOT / "config.txt"))
+            categories = load_categories(config_path or default_config())
             if ns.command == "intelligent-rules":
                 rules = load_learning_rules(ns.folder, categories)
                 return json_response(True, 0, [{"event": "learning-rule", "status": "ok", **rule, "source_label": {"extension": "Dateiendung", "mime": "MIME-Typ", "filename_token": "Dateiname-Token"}.get(rule["source"], rule["source"])} for rule in rules])
             if ns.command == "intelligent-rule-add":
-                rule_id = ns.id or f"{ns.source}-{ns.pattern.lower()}-{ns.category.lower()}".replace(" ", "-")
+                rule_id = ns.id
+                if rule_id is None:
+                    key = f"{ns.source}-{ns.pattern.lower()}-{ns.category.lower()}"
+                    rule_id = re.sub(r"[^a-z0-9_-]", "-", key)
+                    if len(rule_id) > 64 or rule_id != key:
+                        digest = hashlib.sha256(key.encode()).hexdigest()[:12]
+                        rule_id = f"{rule_id[:51]}-{digest}"
                 rule, path = add_learning_rule(ns.folder, {
                     "id": rule_id,
                     "source": ns.source,
@@ -585,10 +594,11 @@ def main() -> int:
                 if not CATEGORY_RE.fullmatch(ns.profile):
                     raise ValueError("invalid profile name")
                 config_path = str(ROOT / "profile" / f"{ns.profile}.txt")
-            categories = load_categories(config_path or str(ROOT / "config.txt"))
+            categories = load_categories(config_path or default_config())
             learning_rules = load_learning_rules(ns.folder, categories)
             results = classify_folder(ns.folder, categories, ns.recursive, learning_rules)
-            plan_hash = intelligent_plan_hash(results)
+            signatures = {}
+            plan_hash = intelligent_plan_hash(results, signatures)
             eligible = [r for r in results if r.get("decision") == "auto" or (ns.include_review and r.get("decision") == "review")]
             if ns.plan_hash and ns.plan_hash != plan_hash:
                 return json_response(False, 2, [{"event": "intelligent-sort", "status": "stale_plan", "message": "Intelligent plan is stale; please refresh the preview."}])
@@ -617,50 +627,35 @@ def main() -> int:
                 eligible = [eligible_by_source[source] for source in sorted(selected)]
             if not eligible:
                 return json_response(True, 0, [{"event": "intelligent-sort", "status": "nothing_to_sort", "message": "No confirmed intelligent proposals eligible for sorting."}])
-            import tempfile
             root = Path(ns.folder).expanduser().resolve()
-            fd, plan_name = tempfile.mkstemp(prefix=".intelligent-plan-", dir=root)
-            os.chmod(plan_name, 0o600)
+            if os.name == "nt":
+                from windows_engine import sort
+                rc, events = sort(ns, eligible, progress, stop, expected_hash=plan_hash, snapshot=results)
+            else:
+                rc, events = bash_selection(ns, root, eligible, signatures, stop)
+            report = {
+                "version": 1,
+                "mode": "intelligent-sort",
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "folder": str(root),
+                "copy": ns.copy,
+                "plan_hash": plan_hash,
+                "selection": [str(Path(item["source"]).expanduser().resolve()) for item in eligible],
+                "summary": {
+                    "selected": len(eligible),
+                    "auto": sum(1 for item in eligible if item.get("decision") == "auto"),
+                    "review": sum(1 for item in eligible if item.get("decision") == "review"),
+                    "leave": sum(1 for item in results if item.get("decision") == "leave"),
+                    "engine_exit_code": rc,
+                },
+                "classification": results,
+            }
             try:
-                with os.fdopen(fd, "wb") as handle:
-                    for item in eligible:
-                        source = Path(item["source"]).expanduser().resolve()
-                        if not source.is_file() or source.is_symlink():
-                            raise ValueError(f"invalid intelligent plan source: {source}")
-                        if not ns.recursive and source.parent != root:
-                            raise ValueError("intelligent plan source is outside the target folder")
-                        st = source.stat()
-                        signature = f"{st.st_dev}:{st.st_ino}:{st.st_size}:{int(st.st_mtime)}"
-                        handle.write(str(source).encode("utf-8") + b"\0" + item["category"].encode("utf-8") + b"\0" + signature.encode("ascii") + b"\0")
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                engine_args = [str(root), "--intelligent-plan", plan_name]
-                if ns.recursive:
-                    engine_args.append("--unterordner")
-                rc = run_engine(engine_args)
-                report = {
-                    "version": 1,
-                    "mode": "intelligent-sort",
-                    "created_at": datetime.now(timezone.utc).isoformat(),
-                    "folder": str(root),
-                    "plan_hash": plan_hash,
-                    "selection": [str(Path(item["source"]).expanduser().resolve()) for item in eligible],
-                    "summary": {
-                        "selected": len(eligible),
-                        "auto": sum(1 for item in eligible if item.get("decision") == "auto"),
-                        "review": sum(1 for item in eligible if item.get("decision") == "review"),
-                        "leave": sum(1 for item in results if item.get("decision") == "leave"),
-                        "engine_exit_code": rc,
-                    },
-                    "classification": results,
-                }
                 write_intelligent_report(ns.folder, report)
-                return rc
-            finally:
-                try:
-                    os.unlink(plan_name)
-                except FileNotFoundError:
-                    pass
+            except (OSError, ValueError) as exc:
+                events.append({"event": "report", "status": "error", "message": str(exc)})
+                return json_response(False, rc or 1, events)
+            return json_response(rc == 0, rc, events)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             return json_response(False, 2, [{"event": "error", "status": "error", "message": str(exc)}])
 
@@ -674,13 +669,14 @@ def main() -> int:
                 if not CATEGORY_RE.fullmatch(ns.profile):
                     raise ValueError("invalid profile name")
                 config_path = str(ROOT / "profile" / f"{ns.profile}.txt")
-            categories = load_categories(config_path or str(ROOT / "config.txt"))
+            categories = load_categories(config_path or default_config())
             learning_rules = load_learning_rules(ns.folder, categories)
             results = classify_folder(ns.folder, categories, ns.recursive, learning_rules)
+            plan_hash = intelligent_plan_hash(results)
         except (OSError, ValueError) as exc:
             return json_response(False, 2, [{"event": "error", "status": "error", "message": str(exc)}])
         events = [{"event": "intelligent", "status": "ok", **item} for item in results]
-        events.append({"event": "intelligent-plan", "status": "ready", "plan_hash": intelligent_plan_hash(results), "count": len(results)})
+        events.append({"event": "intelligent-plan", "status": "ready", "plan_hash": plan_hash, "count": len(results)})
         return json_response(True, 0, events)
 
     if ns.command in {"preview", "sort"}:
@@ -691,6 +687,10 @@ def main() -> int:
                 [{"event": "error", "status": "error",
                   "message": f"folder not found: {ns.folder}"}],
             )
+        if os.name == "nt":
+            from windows_engine import sort
+            code, events = sort(ns, progress=progress, stop=stop)
+            return json_response(code == 0, code, events)
         args = [ns.folder]
         if ns.command == "preview":
             args.append("--dry-run")
@@ -710,7 +710,15 @@ def main() -> int:
             args.append("--notify")
         if ns.command == "sort" and ns.report:
             args.append("--bericht")
-        return run_engine(args)
+        return run_engine(args, stop)
+
+    if ns.command == "cronjob":
+        if not os.path.isdir(ns.folder):
+            return json_response(False, 2, [{"event": "error", "status": "error", "message": "Ordner fehlt."}])
+        return run_engine([str(Path(ns.folder).resolve()), "--cronjob", ns.time])
+
+    if ns.command in {"cronjob-list", "cronjob-remove"}:
+        return run_engine(["--" + ns.command])
 
     if ns.command == "profiles":
         events = [{"event": "profile", "status": "ok", **item} for item in automation_profiles()]
@@ -718,6 +726,19 @@ def main() -> int:
 
     if ns.command.startswith("automation-"):
         try:
+            if os.name == "nt":
+                from windows_watch import control
+                if getattr(ns, "daily", None) and not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", ns.daily):
+                    raise ValueError("Bitte eine gültige Uhrzeit im Format HH:MM eingeben.")
+                value = control(ns)
+                value.pop("token", None)
+                value.pop("id", None)
+                return json_response(True, 0, [{"event": "automation", **value}])
+            if getattr(ns, "daily", None):
+                raise ValueError("Bitte unter Linux den Zeitplan mit cronjob einrichten.")
+            if sys.platform != "linux" or not Path("/proc/self/cmdline").is_file():
+                raise ValueError("Die Hintergrundsteuerung benötigt Linux mit /proc. "
+                                 "Alternativ in Bash mit --watch starten und mit Strg+C beenden.")
             if ns.command == "automation-start":
                 if ns.interval < 1 or ns.interval > 86400:
                     raise ValueError("interval must be between 1 and 86400 seconds")
@@ -762,21 +783,85 @@ def main() -> int:
             return json_response(False, 2, [{"event": "config", "status": "error", "message": error} for error in errors])
         return json_response(True, 0, [{"event": "config", "status": "saved", "message": f"{len(categories)} categories saved"}])
 
-    if ns.command in {"undo", "log"}:
-        if not os.path.isdir(ns.folder):
-            return json_response(
-                False,
-                2,
-                [{"event": "error", "status": "error",
-                  "message": f"folder not found: {ns.folder}"}],
-            )
-        return run_engine([ns.folder, "--" + ns.command])
+    if ns.command in {"undo", "log", "history"}:
+        from contextlib import nullcontext
+        root = Path(ns.folder).resolve(strict=True)
+        if not root.is_dir():
+            raise ValueError("Ordner nicht gefunden.")
+        guard = nullcontext()
+        if os.name == "nt":
+            from windows_engine import lock
+            guard = lock(root)
+        with guard:
+            if ns.command == "history":
+                return json_response(True, 0, history.history(root))
+            if ns.command == "log":
+                if os.name != "nt":
+                    return run_engine([str(root), "--log"])
+                current = history.pending(root)
+                if not current.exists() or not current.stat().st_size:
+                    current = history.paths(root)[0]
+                if not current.exists():
+                    return json_response(True, 0, [dict(event="log", status="ok",
+                                                       message="Noch keine Verschiebungen gespeichert.")])
+                records, _ = history.read(root, current)
+                return json_response(True, 0, [
+                    dict(event="log", source=str(src), destination=str(dst),
+                         category=dst.parent.name, date=date, status="ok")
+                    for src, dst, date in records])
+            events = []
+            for _ in range(history.stages(root, ns.through)):
+                if os.name == "nt":
+                    from windows_watch import remember_undo
+                    code, step = history.undo_once(root, progress)
+                    remember_undo(root, step)
+                else:
+                    code, step = engine_result([str(root), "--undo"])
+                events.extend(step)
+                if code:
+                    return json_response(False, code, events)
+            return json_response(True, 0, events)
 
     return json_response(
         False,
         2,
         [{"event": "error", "status": "error", "message": "unsupported command"}],
     )
+
+
+def bash_selection(ns, root, eligible, signatures, stop):
+    import tempfile
+    fd, plan_name = tempfile.mkstemp(prefix=".intelligent-plan-", dir=root)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            for item in eligible:
+                source = Path(item["source"])
+                if not source.is_relative_to(root) or (not ns.recursive and source.parent != root):
+                    raise ValueError("intelligent plan source is outside the target folder")
+                signature = signatures[str(source)]
+                fields = (_to_bash_path(str(source)), item["category"], signature)
+                for field in fields:
+                    handle.write(field.encode("utf-8") + b"\0")
+            handle.flush()
+            os.fsync(handle.fileno())
+        engine_args = [str(root), "--intelligent-plan", plan_name]
+        if ns.recursive:
+            engine_args.append("--unterordner")
+        if ns.copy:
+            engine_args.append("--kopieren")
+        if ns.report:
+            engine_args.append("--bericht")
+        if ns.notify:
+            engine_args.append("--notify")
+        return engine_result(engine_args, stop)
+    finally:
+        Path(plan_name).unlink(missing_ok=True)
+
+
+def main() -> int:
+    result = dispatch()
+    print(json.dumps(result, ensure_ascii=True))
+    return 0 if result["success"] else 1
 
 
 if __name__ == "__main__":

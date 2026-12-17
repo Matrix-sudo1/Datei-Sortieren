@@ -1,193 +1,61 @@
-# 📦 Datei-Sortierer v9.0.0 – Installation
+# Datei-Sortierer 9.3.0 installieren
 
-Diese Anleitung zeigt die Installation des **Datei-Sortierers v9.0.0** Schritt für Schritt.
+## Windows 10 und 11 (x64)
 
-> **Wichtig:** Der Release v9.0.0 enthält aktuell den Quellcode als GitHub-Download. Es gibt kein separates Windows-.exe-Installationsprogramm. Unter Windows wird deshalb **Python 3 + Git Bash** verwendet.
+1. Öffne auf [GitHub Actions](https://github.com/Matrix-sudo1/Datei-Sortieren/actions) den erfolgreichen Testlauf des gewünschten Stands. Melde dich an und lade unter **Artifacts** das Windows-Paket herunter. Die [Release-Seite](https://github.com/Matrix-sudo1/Datei-Sortieren/releases) kann eine ältere Version enthalten.
+2. Wähle im Explorer **Alle extrahieren**. Im Paket stehen das Setup, das direkt ausführbare Programm, eine Kurzanleitung und SHA-256-Prüfsummen.
+3. **Datei-Sortierer-9.3.0-Setup.exe** installiert für dein Benutzerkonto und legt einen Startmenüeintrag an. **Datei-Sortierer-9.3.0.exe** startet ohne Installation. Die Programme sind unsigniert. Windows kann eine Warnung anzeigen.
+4. Öffne zunächst einen Testordner mit **Strg+O**. Prüfe mit **F5** die Vorschau und wähle bei Bedarf **Kopieren**. Beim Verschieben hilft **Verlauf** beim Wiederherstellen. Kopien bleiben bestehen. Sichere wichtige Dateien vorab.
 
----
+### Automatische Sortierung
 
-## 🖥️ 1. Release öffnen
+Wähle unter **Sortieren** einen Ordner. **Automation** prüft neue und geänderte Dateien zweimal auf unveränderte Größe und Zeit. **Zeitplan** startet einmal täglich zur gewünschten Ortszeit. Ein Zeitplan erfasst auch bestehende Dateien. Im Kopiermodus kann deshalb täglich eine weitere Kopie entstehen. Pro Ordner ist eine Automation möglich.
 
-Öffne die offizielle Release-Seite:
+Du kannst das Fenster schließen. Die Automation läuft bis zur Abmeldung oder bis du sie für denselben Ordner beendest. Nach dem Anmelden musst du sie erneut starten. Verpasste Uhrzeiten werden nicht nachgeholt. Die Überwachung lässt gerade wiederhergestellte Dateien bis zur nächsten Änderung liegen. Der tägliche Zeitplan erfasst sie beim nächsten Termin wieder. Beide Modi überspringen angefangene Downloads mit den Endungen `.crdownload`, `.part`, `.partial` und `.download`. Beende laufende Automationen vor Updates oder der Deinstallation.
 
-**https://github.com/Matrix-sudo1/Datei-Sortieren/releases/tag/v9.0.0**
+### Einstellungen und Updates
 
-Dort findest du den aktuellen Stable Release:
+Beide Varianten verwenden `%LOCALAPPDATA%\Datei-Sortierer` für die Konfiguration, Update-Einstellungen und Automation. Diese Daten bleiben nach der Deinstallation erhalten. Verschiebe oder lösche die Protokolle im Zielordner nur, wenn du den Verlauf nicht mehr brauchst.
 
-**Datei-Sortierer v9.0.0**
+Ein Klick auf die Versionsnummer öffnet die Updates. Die automatische Suche fragt beim Start höchstens einmal täglich das neueste stabile Release bei GitHub ab. Die App sendet keine Dateinamen oder Ordnerinhalte. Download und Installation benötigen jeweils deine Freigabe. Bei der portablen Variante öffnet die Update-Funktion ebenfalls das Setup. Für die portable Verwendung lade die neue EXE separat herunter.
 
-### Was herunterladen?
+## Aus dem Quellcode starten
 
-Unter **Assets** stehen die automatisch erzeugten GitHub-Archive:
+Unter Windows reicht Python mit Tkinter. Empfohlen wird Python 3.13 (64 Bit). Entpacke den Quellcode und öffne PowerShell im Projektordner.
 
-- **Source code (zip)** → empfohlen für Windows
-- **Source code (tar.gz)** → alternativ für Linux/macOS
-
----
-
-## 📥 2. ZIP-Datei herunterladen
-
-Unter **Assets** auf **Source code (zip)** klicken.
-
-Die Datei wird normalerweise im Ordner **Downloads** gespeichert.
-
----
-
-## 📂 3. ZIP-Datei entpacken
-
-1. Öffne den Downloads-Ordner.
-2. Rechtsklick auf die ZIP-Datei.
-3. **Alle extrahieren…** auswählen.
-4. Einen gut erreichbaren Ordner auswählen, z. B. den Desktop.
-
-Danach befindet sich der Projektordner auf deinem Rechner.
-
----
-
-## 🪟 4. Windows vorbereiten
-
-Für die Windows-Nutzung werden benötigt:
-
-### Python 3
-
-Python herunterladen:
-
-**https://www.python.org/downloads/**
-
-Bei der Windows-Installation unbedingt:
-
-**☑ Add Python to PATH**
-
-aktivieren.
-
-### Git Bash
-
-Git for Windows herunterladen:
-
-**https://git-scm.com/download/win**
-
-Git Bash wird benötigt, weil die eigentliche Sortierengine ein **Bash-Skript** ist.
-
----
-
-## 💻 5. Git Bash im Projektordner öffnen
-
-Öffne den entpackten Datei-Sortierer-Ordner.
-
-Am einfachsten:
-
-1. Ordner öffnen.
-2. In die Adressleiste klicken.
-3. **cmd** eingeben und Enter drücken.
-
-Alternativ kann **Git Bash Here** verwendet werden, wenn diese Option bei deiner Git-Installation vorhanden ist.
-
----
-
-## 🔎 6. Python überprüfen
-
-Im Terminal:
-
-~~~~bash
-python --version
-~~~~
-
-Es sollte eine Python-3-Version angezeigt werden, zum Beispiel:
-
-~~~~text
-Python 3.12.x
-~~~~
-
-Falls **python** nicht gefunden wird, prüfe alternativ:
-
-~~~~bash
-python3 --version
-~~~~
-
----
-
-## 🧩 7. Abhängigkeiten
-
-Der aktuelle v9.0.0-Stand benötigt **keine requirements.txt und keine externen Python-Pakete für den normalen Betrieb**.
-
-Die GUI verwendet Tkinter, das bei einer normalen Windows-Python-Installation üblicherweise enthalten ist.
-
-**Optional:** tkinterdnd2 kann für natives Drag & Drop installiert werden:
-
-~~~~bash
-python -m pip install tkinterdnd2
-~~~~
-
-Wenn du Drag & Drop nicht benötigst, kannst du diesen Schritt überspringen.
-
----
-
-## ▶️ 8. GUI starten
-
-Im Projektordner:
-
-~~~~bash
+```powershell
 python gui.py
-~~~~
+python api.py preview "$HOME\Downloads"
+python api.py history "$HOME\Downloads"
+```
 
-Falls dein System **python3** verwendet:
+Für Drag & Drop ist bei der Quellversion `tkinterdnd2` optional. Für direkte Aufrufe von `datei_sortieren.sh` brauchst du Bash ab 4.4, unter Windows zum Beispiel Git Bash. Unter Linux und macOS benötigt die GUI zusätzlich zu Python mit Tkinter ebenfalls Bash ab 4.4.
 
-~~~~bash
-python3 gui.py
-~~~~
+### Windows-Build
 
-Jetzt sollte sich die grafische Oberfläche des **Datei-Sortierers v9.0** öffnen.
+Installiere Inno Setup 6 mit deutscher Sprachdatei und öffne PowerShell im Projektordner. In einer virtuellen Python-Umgebung verwendest du diese Befehle.
 
----
+```powershell
+python -m pip install -r requirements-windows.txt
+./build_windows.ps1
+```
 
-## 📁 9. Ersten Ordner auswählen
+Im Ordner `dist` liegen die Windows-Pakete und Prüfsummen. GitHub Actions prüft die portable EXE, installiert das Setup in eine temporäre Umgebung, testet die installierte App und deinstalliert sie wieder. Für die Funktionsprüfung nutzt der Workflow Testdaten.
 
-In der GUI:
+## Weitere Beispiele aus dem Quellcode
 
-1. Zielordner auswählen.
-2. Vorschau/Analyse starten.
-3. Ergebnisse kontrollieren.
-4. Beim intelligenten Sortieren die vorgeschlagenen Aktionen prüfen.
-5. Erst danach die Sortierung bestätigen.
+## 🧠 Intelligent Sorting
 
-### 🛡️ Wichtig
-
-Der Datei-Sortierer besitzt ein **Confirmation Gate**.
-
-Die intelligente Sortierung soll nicht einfach blind Dateien verschieben. Vorschläge werden zunächst bewertet und angezeigt. Dadurch kannst du die Entscheidung vor der tatsächlichen Dateioperation kontrollieren.
-
----
-
-## 🧪 10. Erste CLI-Vorschau
-
-Wer lieber über die Kommandozeile arbeitet, kann zunächst einen sicheren Dry-Run durchführen:
+Ersetze in den Beispielen `Downloads` durch den Pfad deines Testordners. So startest du die intelligente Vorschau.
 
 ~~~~bash
-./datei_sortieren.sh ~/Downloads --dry-run
-~~~~
-
-Dabei werden keine Dateien tatsächlich verschoben.
-
-Eine normale Sortierung kann anschließend beispielsweise so gestartet werden:
-
-~~~~bash
-./datei_sortieren.sh ~/Downloads
-~~~~
-
----
-
-## 🧠 11. Intelligent Sorting
-
-Für eine intelligente Vorschau:
-
-~~~~bash
-python3 api.py intelligent-preview ~/Downloads
+python api.py intelligent-preview "Downloads"
 ~~~~
 
 Mit Unterordnern:
 
 ~~~~bash
-python3 api.py intelligent-preview ~/Downloads --recursive
+python api.py intelligent-preview "Downloads" --recursive
 ~~~~
 
 Intelligente Vorschläge enthalten unter anderem:
@@ -197,11 +65,11 @@ Intelligente Vorschläge enthalten unter anderem:
 - Begründung
 - Signalquelle
 
-Die Bash-Sortierengine bleibt die alleinige Instanz für tatsächliche Dateioperationen.
+Die Vorschau lässt die Dateien unverändert.
 
 ---
 
-## 📊 12. Reports
+## 📊 Reports
 
 Intelligente Sortierungen können einen strukturierten Bericht unter:
 
@@ -221,7 +89,7 @@ Dieser Bericht enthält unter anderem:
 
 ---
 
-## 🧠 13. Lernregeln
+## 🧠 Lernregeln
 
 Bestätigte Korrekturen können als lokale Lernregeln gespeichert werden.
 
@@ -234,16 +102,14 @@ Die Regeln liegen unter:
 Beispiel:
 
 ~~~~bash
-python3 api.py intelligent-rules ~/Downloads
+python api.py intelligent-rules "Downloads"
 ~~~~
 
 ---
 
-## 🔐 14. Sicherheit
+## 🔐 Sicherheit
 
-Der Datei-Sortierer wurde für v9.0.0 umfangreich gehärtet.
-
-Besonders wichtig:
+Vor dem ersten Einsatz kannst du folgende Funktionen mit Testdateien prüfen.
 
 - Dry-Run / Vorschau
 - Confirmation Gate
@@ -259,7 +125,7 @@ Besonders wichtig:
 
 ---
 
-## ❓ 15. Häufige Probleme
+## ❓ Häufige Probleme
 
 ### **python: command not found**
 
@@ -285,7 +151,7 @@ chmod +x datei_sortieren.sh
 Danach:
 
 ~~~~bash
-./datei_sortieren.sh ~/Downloads --dry-run
+bash datei_sortieren.sh ~/Downloads --dry-run
 ~~~~
 
 ---
@@ -340,8 +206,4 @@ Füge möglichst hinzu:
 
 ## ✅ Installation abgeschlossen
 
-Wenn die GUI startet und du einen Ordner analysieren kannst, ist der **Datei-Sortierer v9.0.0** einsatzbereit.
-
-**Stable Release:** v9.0.0
-
-**Release:** https://github.com/Matrix-sudo1/Datei-Sortieren/releases/tag/v9.0.0
+Sobald du einen Ordner in der Oberfläche öffnen und die Vorschau laden kannst, ist der **Datei-Sortierer** einsatzbereit.

@@ -14,10 +14,54 @@ jobs:
   bash-tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Run regression tests
         run: bash tests/test_regression.sh
       - name: Run release hardening tests
         run: bash tests/test_phase10_release_hardening.sh
-      - name: Verify API syntax
-        run: python3 -m py_compile api.py
+      - name: Check undo, duplicates and cron with fixtures
+        run: |
+          bash tests/test_recovery.sh
+          bash tests/test_cron.sh
+          bash tests/test_watch.sh
+      - name: Run integration and GUI worker tests
+        run: |
+          python3 tests/test_sorting.py -v
+          python3 tests/test_gui_worker.py
+          python3 tests/test_v93.py -v
+
+  windows-tests:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - name: Test Windows sorting, history, updates and GUI
+        run: |
+          foreach ($script in @('test_sorting.py','test_gui_worker.py','test_v93.py','test_layout.py')) {
+            python "tests/$script" -v
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Build Windows x64 portable app and setup
+        run: |
+          python -m pip install -r requirements-windows.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe')) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          ./build_windows.ps1
+      - name: Test portable app, installation, installed app and removal
+        timeout-minutes: 5
+        run: ./tests/test_windows_package.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Datei-Sortierer-9.3.0-Windows-x64
+          if-no-files-found: error
+          path: |
+            dist/Datei-Sortierer-9.3.0.exe
+            dist/Datei-Sortierer-9.3.0-Setup.exe
+            dist/SHA256SUMS.txt
+            dist/KURZSTART.txt

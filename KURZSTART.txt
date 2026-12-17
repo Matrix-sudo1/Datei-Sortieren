@@ -1,0 +1,33 @@
+Datei-Sortierer 9.3.0 für Windows (x64)
+
+1. Entpacke die ZIP-Datei vollständig. Wähle eine der beiden Varianten.
+
+   Datei-Sortierer-9.3.0-Setup.exe installiert die App für dein Windows-Konto
+   und legt einen Eintrag im Startmenü an.
+
+   Datei-Sortierer-9.3.0.exe startet direkt ohne Installation.
+
+2. Wähle zunächst einen Ordner mit Testdateien. Prüfe die Vorschau.
+   Mit „Kopieren“ bleiben die Originale erhalten. Ohne diese Option
+   verschiebt die App die Dateien. Sichere wichtige Dateien vorab.
+
+3. Unter „Verlauf“ kannst du den letzten Lauf oder mehrere Läufe bis
+   einschließlich der markierten Sortierung zurücknehmen. Kopien bleiben
+   bestehen. Bei Konflikten zeigt der Verlauf die betroffenen Dateien.
+
+4. Unter „Automation“ überwachst du neue und geänderte Dateien.
+   „Zeitplan“ sortiert täglich zu einer festen Uhrzeit. Pro Ordner ist
+   eine Automation möglich. Sie läuft nach dem Schließen des Fensters
+   bis zur Windows-Abmeldung weiter. Wähle denselben Ordner erneut aus,
+   um den Status zu prüfen oder die Automation zu stoppen.
+
+5. Über die Versionsnummer in der Seitenleiste steuerst du die tägliche
+   GitHub-Abfrage beim Start. Download und Installation erfordern
+   jeweils deine Bestätigung. Beende Automationen vor einem Update.
+
+Die beiden Programme sind unsigniert. Windows kann eine Warnung anzeigen.
+SHA256SUMS.txt enthält die Prüfsummen beider Programme. Einstellungen
+bleiben unter %LOCALAPPDATA%\Datei-Sortierer gespeichert. Der Verlauf
+liegt im jeweiligen Sortierordner. Die App benötigt weder Python noch Bash.
+
+https://github.com/Matrix-sudo1/Datei-Sortieren
