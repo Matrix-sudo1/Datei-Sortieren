@@ -20,6 +20,8 @@ from windows_engine import categories, lock, settings_dir, signature, sort
 def snapshot(root, options):
     result = {}
     for path in iter_files(root, options.recursive, options.ignore):
+        if path.suffix.lower() in {".crdownload", ".part", ".partial", ".download"}:
+            continue
         try:
             result[path] = signature(path)
         except FileNotFoundError:
@@ -42,6 +44,30 @@ def read(path):
     if not isinstance(data, dict):
         raise ValueError("Ungültiger Automationsstatus.")
     return data
+
+
+def remember_undo(root, events):
+    """Tell the active watcher which exact versions were intentionally restored.
+
+    The caller holds the folder's sort lock. A subsequent edit is still a change.
+    """
+    if not active(root):
+        return
+    directory = settings_dir(root)
+    config = read(directory / "options.json")
+    if config["options"].get("daily"):
+        return
+    path = directory / "restored.json"
+    entries = read(path)
+    for event in events:
+        if event["status"] == "ok":
+            source = Path(event["source"])
+            try:
+                entries[str(source)] = signature(source)
+            except FileNotFoundError:
+                continue
+    if entries:
+        write_json(path, entries)
 
 
 def control(ns):
@@ -73,6 +99,7 @@ def control(ns):
                 if options[key]:
                     options[key] = str(Path(options[key]).resolve())
             token = uuid.uuid4().hex
+            (directory / "restored.json").unlink(missing_ok=True)
             write_json(directory / "options.json", {"token": token, "options": options})
         else:
             if not running:
@@ -122,7 +149,8 @@ def worker(folder, token):
         try:
             reply["id"] = read(command)["id"]
             known = {} if options.daily else snapshot(root, options)
-            previous = known
+            previous = known.copy()
+            restored = directory / "restored.json"
             next_scan = time.monotonic() + options.interval
             last_day = None
             reply["id"] = None
@@ -145,12 +173,19 @@ def worker(folder, token):
                         time.sleep(.5)
                         continue
                     last_day = now.date()
-                    changes = None
+                    changes = snapshot(root, options)
                 else:
                     if time.monotonic() < next_scan:
                         time.sleep(.25)
                         continue
                     next_scan = time.monotonic() + options.interval
+                    if restored.exists():
+                        try:
+                            with lock(root):
+                                known.update((Path(name), tuple(sig)) for name, sig in read(restored).items())
+                                restored.unlink(missing_ok=True)
+                        except BlockingIOError:
+                            continue
                     current = snapshot(root, options)
                     # Only process files unchanged across two consecutive scans.
                     changes = {p: sig for p, sig in current.items()
@@ -168,7 +203,7 @@ def worker(folder, token):
                 if code:
                     raise ValueError(next((e["message"] for e in events if e["status"] == "error"),
                                           "Sortierung fehlgeschlagen."))
-                if changes is not None:
+                if not options.daily:
                     known.update(changes)
                 reply["processed"] += sum(e["event"] == "move" for e in events)
                 reply["last_run"] = now.isoformat(timespec="seconds")

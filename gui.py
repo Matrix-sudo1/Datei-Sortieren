@@ -122,7 +122,6 @@ class ActivityLine(tk.Canvas):
         self.create_rectangle(0, 0, self.winfo_width() * value, 4,
                               fill=self.palette()["gruen"], outline="")
 
-
     def stop(self):
         if self.timer is not None:
             self.after_cancel(self.timer)
@@ -622,7 +621,7 @@ class DateiSortiererApp(DesktopFeatures):
         F = self._F
         try:
             zustand = "disabled" if sperren else "normal"
-            for attr in ["vorschau_btn","intelligent_btn","start_btn","reset_btn","undo_btn","log_btn"]:
+            for attr in ["vorschau_btn","intelligent_btn","start_btn","reset_btn","undo_btn","log_btn","history_btn"]:
                 btn = getattr(self, attr, None)
                 if btn:
                     try: btn.configure(state=zustand)
@@ -944,7 +943,10 @@ class DateiSortiererApp(DesktopFeatures):
 
     def _automation_status(self):
         if not self.ordner_pfad.get() or not os.path.isdir(self.ordner_pfad.get()):
-            self.automation_status_lbl.configure(text="Status: bitte zuerst einen Ordner auswählen.")
+            hint = "Bitte zuerst unter Sortieren einen Ordner auswählen."
+            self.automation_status_lbl.configure(text=hint)
+            if os.name == "nt":
+                self.cron_status.configure(text=hint)
             return
         self._api_aktion(["automation-status", self.ordner_pfad.get()], "AUTOMATION STATUS")
 
@@ -954,7 +956,7 @@ class DateiSortiererApp(DesktopFeatures):
             return
         if action == "automation-start":
             try:
-                interval = int(self.automation_interval_var.get())
+                interval = 10 if daily else int(self.automation_interval_var.get())
                 if interval < 1 or interval > 86400:
                     raise ValueError
             except ValueError:
@@ -1037,8 +1039,8 @@ class DateiSortiererApp(DesktopFeatures):
         self._reg(zeile2, "card2")
         tk.Label(zeile2, text="📁  Ordner:", font=FONT_BOLD,
                  bg=F["card2"], fg=F["text"], width=14, anchor="w").pack(side="left")
-        tk.Label(zeile2, text="(wird vom Sortieren-Tab übernommen)",
-                 font=FONT, bg=F["card2"], fg=F["text_dim"]).pack(side="left")
+        tk.Label(zeile2, textvariable=self.ordner_pfad, anchor="w", justify="left", wraplength=320,
+                 font=FONT, bg=F["card2"], fg=F["text_dim"]).pack(side="left", fill="x", expand=True)
 
         # Buttons
         cron_btns = tk.Frame(self.frame_cronjob, bg=F["card"])
@@ -1083,13 +1085,13 @@ class DateiSortiererApp(DesktopFeatures):
         hinweise = (
             "• Pro Ordner ist eine Automation möglich.\n"
             "• Windows führt den Zeitplan während der aktuellen Anmeldung aus.\n"
-            "• Wähle den Ordner unter Sortieren. Die App muss zur geplanten Zeit nicht geöffnet sein."
+            "• Wähle den Ordner unter Sortieren. Das Fenster darf geschlossen sein."
             if os.name == "nt" else
             "• Der Ordner muss vorher im Sortieren-Tab ausgewählt sein.\n"
             "• Bereits eingerichtete Sortierungen bleiben beim Hinzufügen erhalten.\n"
             "• 'Alle entfernen' löscht nur von diesem Tool erstellte Cronjobs."
         )
-        tk.Label(info, text=hinweise, font=FONT, bg=F["card2"],
+        tk.Label(info, text=hinweise, font=FONT, bg=F["card2"], wraplength=515,
                  fg=F["text_dim"], anchor="w", justify="left",
                  padx=16, pady=10).pack(fill="x")
 
@@ -1573,7 +1575,11 @@ class DateiSortiererApp(DesktopFeatures):
                     destination = event.get("destination", "")
                     message = event.get("message", "")
                     if destination and source:
-                        line = f"{source} -> {destination}"
+                        if event_type == "undo":
+                            source, destination = destination, source
+                        line = f"{source} → {destination}"
+                        if message:
+                            line += f" · {message}"
                     elif message:
                         line = message
                     else:
@@ -1619,6 +1625,8 @@ class DateiSortiererApp(DesktopFeatures):
                     if args[0] in {"sort", "intelligent-sort"}:
                         self._zeige_statistiken(counts)
                         detail = f" · {sum(counts.values())} Datei(en) verarbeitet"
+                    if not ok and not cancelled:
+                        detail = " · Details im Verlauf"
                     self.status_unten.configure(text=f"{label} {result}{detail}")
                     tag = "gelb" if cancelled else "gruen" if ok else "rot"
                     self._verlauf_schreiben(f"{label} {result}{detail}\n", tag)

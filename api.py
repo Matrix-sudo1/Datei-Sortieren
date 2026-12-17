@@ -801,6 +801,9 @@ def _dispatch(argv, progress, stop) -> dict:
                 current = history.pending(root)
                 if not current.exists() or not current.stat().st_size:
                     current = history.paths(root)[0]
+                if not current.exists():
+                    return json_response(True, 0, [dict(event="log", status="ok",
+                                                       message="Noch keine Verschiebungen gespeichert.")])
                 records, _ = history.read(root, current)
                 return json_response(True, 0, [
                     dict(event="log", source=str(src), destination=str(dst),
@@ -809,7 +812,9 @@ def _dispatch(argv, progress, stop) -> dict:
             events = []
             for _ in range(history.stages(root, ns.through)):
                 if os.name == "nt":
+                    from windows_watch import remember_undo
                     code, step = history.undo_once(root, progress)
+                    remember_undo(root, step)
                 else:
                     code, step = engine_result([str(root), "--undo"])
                 events.extend(step)

@@ -19,6 +19,8 @@ function Invoke-PackageCheck([string]$File, [string[]]$Arguments) {
     }
 }
 
+$info = (Get-Item -LiteralPath "$package.exe").VersionInfo
+if ($info.ProductVersion -ne $version) { throw "Wrong product version $($info.ProductVersion)" }
 Invoke-PackageCheck "$package.exe" @('--self-test')
 if (-not (Test-Path -LiteralPath $prefs)) { throw 'No persistent configuration' }
 $hash = (Get-FileHash -LiteralPath $prefs).Hash

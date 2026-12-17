@@ -11,7 +11,7 @@
 
 Wähle unter **Sortieren** einen Ordner. **Automation** prüft neue und geänderte Dateien zweimal auf unveränderte Größe und Zeit. **Zeitplan** startet einmal täglich zur gewünschten Ortszeit. Ein Zeitplan erfasst auch bestehende Dateien. Im Kopiermodus kann deshalb täglich eine weitere Kopie entstehen. Pro Ordner ist eine Automation möglich.
 
-Du kannst das Fenster schließen. Die Automation läuft bis zur Abmeldung oder bis du sie für denselben Ordner beendest. Nach dem Anmelden musst du sie erneut starten. Verpasste Uhrzeiten werden nicht nachgeholt. Pausiere die Überwachung vor dem Rückgängigmachen und beende sie vor Updates oder der Deinstallation.
+Du kannst das Fenster schließen. Die Automation läuft bis zur Abmeldung oder bis du sie für denselben Ordner beendest. Nach dem Anmelden musst du sie erneut starten. Verpasste Uhrzeiten werden nicht nachgeholt. Die Überwachung lässt gerade wiederhergestellte Dateien bis zur nächsten Änderung liegen. Der tägliche Zeitplan erfasst sie beim nächsten Termin wieder. Beide Modi überspringen angefangene Downloads mit den Endungen `.crdownload`, `.part`, `.partial` und `.download`. Beende laufende Automationen vor Updates oder der Deinstallation.
 
 ### Einstellungen und Updates
 

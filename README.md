@@ -42,7 +42,7 @@ Der Fenstertest `python tests/test_layout.py` benötigt eine grafische Sitzung m
 - Sortierung nach Dateityp
 - Sortierung nach Datum
 - Dry-Run / Vorschau
-- Undo der letzten Sortierung
+- Rückgängig für den letzten Lauf oder mehrere aufeinanderfolgende Sortierungen
 - Protokollierung
 - Duplikaterkennung
 - eigene Kategorien über `config.txt`
@@ -150,6 +150,7 @@ python3 api.py config config.txt
 python3 api.py profiles
 python3 api.py intelligent-preview ~/Downloads
 python3 api.py intelligent-preview ~/Downloads --recursive
+python3 api.py history ~/Downloads
 python3 api.py automation-start ~/Downloads --recursive
 python3 api.py automation-status ~/Downloads
 python3 api.py automation-pause ~/Downloads
@@ -158,7 +159,9 @@ python3 api.py automation-stop ~/Downloads
 python3 api.py config-save config.txt --content 'Bilder=jpg png\nDokumente=pdf txt'
 ```
 
-Die Engine kann dafür optionale NDJSON-Ereignisse über `--json` ausgeben. Dadurch muss die GUI keine menschenlesbare CLI-Ausgabe mehr parsen.
+Mit `python api.py undo ORDNER --through ID` nimmst du alle Läufe bis einschließlich des ausgewählten Eintrags aus `history` zurück. Unter Windows startet `python api.py automation-start ORDNER --daily 20:00` den täglichen Zeitplan für die laufende Anmeldung.
+
+Die Bash-Engine kann dafür optionale NDJSON-Ereignisse über `--json` ausgeben. Dadurch muss die GUI keine menschenlesbare CLI-Ausgabe mehr parsen.
 
 ## GUI
 
@@ -321,7 +324,7 @@ Priorität der Signale:
 3. konservative Dateinamen-Signale → **Konfidenz bis 0.65**
 4. kein belastbares Signal → **Sonstiges / Konfidenz 0.00**
 
-Die Klassifizierung ist absichtlich nur eine Vorschlagsinstanz. Sie verschiebt, löscht oder benennt keine Dateien. Damit bleibt die bestehende Bash-Sortierengine die alleinige Autorität für reale Dateioperationen und das bestehende Undo-Journal bleibt vollständig wirksam.
+Die Klassifizierung schlägt Kategorien vor. Erst nach Freigabe startet die plattformspezifische Sortierung. Beide Varianten verwenden dasselbe Undo-Journal.
 
 Der JSON-Endpunkt ist:
 
@@ -338,7 +341,7 @@ Jedes Ereignis enthält mindestens source, category, confidence, reason und die 
 
 `intelligent-sort` ist bewusst nicht automatisch ausführbar. Ohne `--confirm` wird ausschließlich ein maschinenlesbarer Confirmation-Gate-Status ausgegeben und keine Datei verändert. Mit `--confirm` werden standardmäßig nur Vorschläge mit der Confidence-Policy `auto` verarbeitet; `review` und `leave` bleiben unangetastet.
 
-Die freigegebenen Vorschläge werden als temporärer, NUL-delimitierter Plan an die bestehende Bash-Sortierengine übergeben. Die Engine prüft Quelle, Ziel und Dateisignatur erneut und schreibt erfolgreiche Moves in das bestehende Undo-Journal. Python enthält damit weiterhin keinen zweiten Datei-Move-Mechanismus.
+Unter Windows erhält die native Sortierfunktion die Auswahl direkt. Auf Linux und macOS übergibt die API einen temporären, NUL-delimitierten Plan an Bash. Beide Varianten prüfen Quelle, Ziel und Dateisignatur erneut und protokollieren die Verschiebungen.
 
 Die GUI verlangt vor dem intelligenten Sortieren eine ausdrückliche Bestätigung und sortiert ebenfalls nur die sicheren Vorschläge.
 
@@ -347,7 +350,7 @@ Die GUI verlangt vor dem intelligenten Sortieren eine ausdrückliche Bestätigun
 
 Die GUI zeigt intelligente Vorschläge jetzt als explizite Auswahlliste. Vorschläge mit hoher Konfidenz (**🟢 Sicher**) sind standardmäßig vorgewählt, mittlere Konfidenzen (**🟡 Prüfen**) können bewusst ausgewählt werden und niedrige Konfidenzen (**🔴 Nicht automatisch**) sind gesperrt.
 
-Vor der Ausführung erzeugt die API einen deterministischen Plan-Hash. Beim Sortieren werden die Auswahl, Klassifizierung und aktuellen Dateisignaturen erneut geprüft. Ein veralteter Plan wird abgelehnt. Dadurch bleibt die Benutzerentscheidung nachvollziehbar und die bestehende Bash-Sortierengine weiterhin die einzige Instanz für tatsächliche Dateioperationen.
+Vor der Ausführung erzeugt die API einen deterministischen Plan-Hash. Beim Sortieren werden die Auswahl, Klassifizierung und aktuellen Dateisignaturen erneut geprüft. Ein veralteter Plan wird abgelehnt.
 
 
 ## v9.0 Phase 7 – Intelligent Sort Reports

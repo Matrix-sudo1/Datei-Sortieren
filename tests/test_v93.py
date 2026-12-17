@@ -102,6 +102,8 @@ class WindowsTests(Sandbox):
             self.assertEqual(self.call("automation-status")[0]["status"], "paused")
             new = self.root / "neu.txt"
             new.write_text("new")
+            partial = self.root / "Bild.jpg.crdownload"
+            partial.write_bytes(b"partial")
             time.sleep(2.2)
             self.assertTrue(new.is_file())
             self.call("automation-resume")
@@ -110,6 +112,23 @@ class WindowsTests(Sandbox):
                 time.sleep(.2)
             self.assertEqual((self.root / "Dokumente" / new.name).read_text(), "new")
             self.assertTrue(old.is_file())
+            time.sleep(1.5)  # Let the watcher observe the source disappearing before undo.
+            self.call("automation-pause")
+            self.assertTrue(partial.is_file())
+            self.call("undo")
+            complete = partial.with_suffix("")
+            partial.rename(complete)
+            self.call("automation-resume")
+            end = time.monotonic() + 10
+            while complete.is_file() and time.monotonic() < end:
+                time.sleep(.2)
+            self.assertTrue((self.root / "Bilder" / complete.name).is_file())
+            self.assertEqual(new.read_text(), "new")
+            new.write_text("edited after undo")
+            end = time.monotonic() + 10
+            while new.is_file() and time.monotonic() < end:
+                time.sleep(.2)
+            self.assertEqual((self.root / "Dokumente" / new.name).read_text(), "edited after undo")
         finally:
             self.call("automation-stop")
         self.assertEqual(self.call("automation-status")[0]["status"], "stopped")
@@ -118,6 +137,8 @@ class WindowsTests(Sandbox):
         self.assertFalse(dispatch(["automation-start", str(self.root), "--daily", "24:00"])["success"])
         name = "Termin.txt"
         (self.root / name).write_text("ok")
+        partial = self.root / "Video.mp4.part"
+        partial.write_text("pending")
         # Avoid a real minute boundary between the launch and the worker's first poll.
         if datetime.now().second >= 56:
             time.sleep(4)
@@ -127,6 +148,7 @@ class WindowsTests(Sandbox):
             while (self.root / name).exists() and time.monotonic() < end:
                 time.sleep(.2)
             self.assertEqual((self.root / "Dokumente" / name).read_text(), "ok")
+            self.assertTrue(partial.is_file())
         finally:
             self.call("automation-stop")
 
