@@ -1,35 +1,15 @@
-# 📦 Datei-Sortierer v9.0.0 – Installation
+# 📦 Datei-Sortierer installieren
 
-Diese Anleitung zeigt die Installation des **Datei-Sortierers v9.0.0** Schritt für Schritt.
+Die Anleitung gilt für den Quellcode. Du benötigst Python ab 3.9 mit Tkinter und Bash ab 4.4. Unter Windows ist Git Bash in Git for Windows enthalten.
 
-> **Wichtig:** Der Release v9.0.0 enthält aktuell den Quellcode als GitHub-Download. Es gibt kein separates Windows-.exe-Installationsprogramm. Unter Windows wird deshalb **Python 3 + Git Bash** verwendet.
+## 1. Version auswählen
 
----
+Den Stand des Hauptzweigs findest du auf der [Projektseite](https://github.com/Matrix-sudo1/Datei-Sortieren). Unter [Releases](https://github.com/Matrix-sudo1/Datei-Sortieren/releases) findest du separat veröffentlichte Versionen, die älter sein können.
 
-## 🖥️ 1. Release öffnen
+## 2. ZIP-Datei herunterladen
 
-Öffne die offizielle Release-Seite:
+Lade [main als ZIP-Datei](https://github.com/Matrix-sudo1/Datei-Sortieren/archive/refs/heads/main.zip) herunter. Die Datei liegt normalerweise im Ordner **Downloads**.
 
-**https://github.com/Matrix-sudo1/Datei-Sortieren/releases/tag/v9.0.0**
-
-Dort findest du den aktuellen Stable Release:
-
-**Datei-Sortierer v9.0.0**
-
-### Was herunterladen?
-
-Unter **Assets** stehen die automatisch erzeugten GitHub-Archive:
-
-- **Source code (zip)** → empfohlen für Windows
-- **Source code (tar.gz)** → alternativ für Linux/macOS
-
----
-
-## 📥 2. ZIP-Datei herunterladen
-
-Unter **Assets** auf **Source code (zip)** klicken.
-
-Die Datei wird normalerweise im Ordner **Downloads** gespeichert.
 
 ---
 
@@ -72,15 +52,7 @@ Git Bash wird benötigt, weil die eigentliche Sortierengine ein **Bash-Skript** 
 
 ## 💻 5. Git Bash im Projektordner öffnen
 
-Öffne den entpackten Datei-Sortierer-Ordner.
-
-Am einfachsten:
-
-1. Ordner öffnen.
-2. In die Adressleiste klicken.
-3. **cmd** eingeben und Enter drücken.
-
-Alternativ kann **Git Bash Here** verwendet werden, wenn diese Option bei deiner Git-Installation vorhanden ist.
+Öffne den entpackten Ordner mit der Datei `gui.py`. Klicke mit der rechten Maustaste in den Ordner und wähle **Git Bash Here**. Bei manchen Windows-Versionen steht dieser Eintrag unter **Weitere Optionen anzeigen**.
 
 ---
 
@@ -108,7 +80,7 @@ python3 --version
 
 ## 🧩 7. Abhängigkeiten
 
-Der aktuelle v9.0.0-Stand benötigt **keine requirements.txt und keine externen Python-Pakete für den normalen Betrieb**.
+Für den normalen Betrieb genügen die Python-Standardbibliothek und Bash.
 
 Die GUI verwendet Tkinter, das bei einer normalen Windows-Python-Installation üblicherweise enthalten ist.
 
@@ -136,7 +108,7 @@ Falls dein System **python3** verwendet:
 python3 gui.py
 ~~~~
 
-Jetzt sollte sich die grafische Oberfläche des **Datei-Sortierers v9.0** öffnen.
+Jetzt sollte sich die grafische Oberfläche des **Datei-Sortierers** öffnen.
 
 ---
 
@@ -163,7 +135,7 @@ Die intelligente Sortierung soll nicht einfach blind Dateien verschieben. Vorsch
 Wer lieber über die Kommandozeile arbeitet, kann zunächst einen sicheren Dry-Run durchführen:
 
 ~~~~bash
-./datei_sortieren.sh ~/Downloads --dry-run
+bash datei_sortieren.sh ~/Downloads --dry-run
 ~~~~
 
 Dabei werden keine Dateien tatsächlich verschoben.
@@ -171,7 +143,7 @@ Dabei werden keine Dateien tatsächlich verschoben.
 Eine normale Sortierung kann anschließend beispielsweise so gestartet werden:
 
 ~~~~bash
-./datei_sortieren.sh ~/Downloads
+bash datei_sortieren.sh ~/Downloads
 ~~~~
 
 ---
@@ -181,13 +153,13 @@ Eine normale Sortierung kann anschließend beispielsweise so gestartet werden:
 Für eine intelligente Vorschau:
 
 ~~~~bash
-python3 api.py intelligent-preview ~/Downloads
+python api.py intelligent-preview ~/Downloads
 ~~~~
 
 Mit Unterordnern:
 
 ~~~~bash
-python3 api.py intelligent-preview ~/Downloads --recursive
+python api.py intelligent-preview ~/Downloads --recursive
 ~~~~
 
 Intelligente Vorschläge enthalten unter anderem:
@@ -234,16 +206,14 @@ Die Regeln liegen unter:
 Beispiel:
 
 ~~~~bash
-python3 api.py intelligent-rules ~/Downloads
+python api.py intelligent-rules ~/Downloads
 ~~~~
 
 ---
 
 ## 🔐 14. Sicherheit
 
-Der Datei-Sortierer wurde für v9.0.0 umfangreich gehärtet.
-
-Besonders wichtig:
+Vor dem ersten Einsatz kannst du folgende Funktionen mit Testdateien prüfen.
 
 - Dry-Run / Vorschau
 - Confirmation Gate
@@ -285,7 +255,7 @@ chmod +x datei_sortieren.sh
 Danach:
 
 ~~~~bash
-./datei_sortieren.sh ~/Downloads --dry-run
+bash datei_sortieren.sh ~/Downloads --dry-run
 ~~~~
 
 ---
@@ -340,8 +310,4 @@ Füge möglichst hinzu:
 
 ## ✅ Installation abgeschlossen
 
-Wenn die GUI startet und du einen Ordner analysieren kannst, ist der **Datei-Sortierer v9.0.0** einsatzbereit.
-
-**Stable Release:** v9.0.0
-
-**Release:** https://github.com/Matrix-sudo1/Datei-Sortieren/releases/tag/v9.0.0
+Sobald du einen Ordner in der Oberfläche öffnen und die Vorschau laden kannst, ist der **Datei-Sortierer** einsatzbereit.

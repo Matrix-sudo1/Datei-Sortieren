@@ -4,6 +4,15 @@ Der Datei-Sortierer **v9.2.1** ordnet Dateien per Bash, JSON-API oder Tkinter-Ob
 
 In Version 9.2.1 bleibt die Aktionsleiste auch bei 920 × 640 Pixeln sichtbar. Die Vorschau passt ihre Höhe an. Eine schmale animierte Linie zeigt laufende API-Aktionen an und verschwindet im Leerlauf.
 
+## Hinweise zum aktuellen Quellcode
+
+- Die Option **Kopieren** gilt auch für „Auswahl sortieren“. Kopien bleiben beim Rückgängigmachen erhalten.
+- Beim erneuten Sortieren mit Unterordnern bleiben Dateien im passenden Zielordner an ihrem Platz. Versteckte Dateien und Ordner mit führendem Punkt, darunter `.git` und `.datei-sortierer`, werden ausgelassen.
+- Bei Namenskonflikten folgen auf `Bild.jpg` die Namen `Bild_1.jpg`, `Bild_2.jpg` usw. Die normale Vorschau reserviert diese Namen bereits für den jeweiligen Durchlauf.
+- Für `--bericht DATEI` einen freien Dateinamen wählen. Ein vorhandener Bericht wird nicht überschrieben.
+- Während der Sortierung wechselt „Alle sortieren“ zu „Abbrechen“. Beim Abbruch wird die aktuelle Datei fertig verarbeitet. Bereits verschobene Dateien lassen sich mit der Funktion „Rückgängig“ zurückholen.
+- Die Vorschau lässt sich nicht mit `--undo`, `--watch` oder Änderungen am Zeitplan kombinieren. Unbekannte Optionen führen zum Abbruch.
+
 ## Oberfläche 9.2.0
 
 Die Seitenleiste verbindet Sortieren, Verlauf, Statistiken, Lernregeln, Automation, Zeitplan und Konfiguration. Mit Strg+1 bis Strg+7 wechselst du direkt zwischen diesen Bereichen. Unten in der Seitenleiste wechselst du das Farbschema.
@@ -48,9 +57,9 @@ Eine ausführliche Schritt-für-Schritt-Anleitung befindet sich unter **[docs/IN
 
 ### Schnellstart unter Windows
 
-1. Lade **v9.0.1** von der [GitHub Release-Seite](https://github.com/Matrix-sudo1/Datei-Sortieren/releases/tag/v9.0.1) herunter.
+1. Lade den [Quellcode aus main als ZIP](https://github.com/Matrix-sudo1/Datei-Sortieren/archive/refs/heads/main.zip) herunter. Die [Release-Pakete](https://github.com/Matrix-sudo1/Datei-Sortieren/releases) können älter sein.
 2. Entpacke das Repository bzw. das bereitgestellte Paket.
-3. Installiere **Python 3** und **Git for Windows / Git Bash**.
+3. Installiere **Python ab 3.9 mit Tkinter** und **Git for Windows mit Git Bash**.
 4. Öffne **Git Bash** im Projektordner.
 5. Prüfe Python:
    ```bash
@@ -61,11 +70,11 @@ Eine ausführliche Schritt-für-Schritt-Anleitung befindet sich unter **[docs/IN
    python gui.py
    ```
 
-> **Hinweis:** Der aktuelle v9.0.1-Stand benötigt keine `requirements.txt`. Die optionale Bibliothek `tkinterdnd2` wird nur für natives Drag & Drop benötigt.
+Für den normalen Betrieb werden keine zusätzlichen Python-Pakete benötigt. `tkinterdnd2` ist für natives Drag & Drop optional.
 
 ### Linux / macOS
 
-Python 3 und Bash müssen installiert sein. Anschließend:
+Installiere Python ab 3.9 mit Tkinter und Bash ab 4.4. Unter macOS muss die neuere Bash im `PATH` vor der Systemversion stehen. Prüfe die Version mit `bash --version`.
 
 ```bash
 chmod +x datei_sortieren.sh
@@ -75,7 +84,7 @@ python3 gui.py
 Für die CLI:
 
 ```bash
-./datei_sortieren.sh ~/Downloads --dry-run
+bash datei_sortieren.sh ~/Downloads --dry-run
 ```
 
 ### Erste sichere Nutzung
@@ -83,7 +92,7 @@ Für die CLI:
 Für die erste Sortierung empfiehlt sich zunächst eine Vorschau:
 
 ```bash
-./datei_sortieren.sh ~/Downloads --dry-run
+bash datei_sortieren.sh ~/Downloads --dry-run
 ```
 
 Bei intelligentem Sortieren sollte zuerst die Vorschau geprüft werden. Das **Confirmation Gate** verhindert eine unbeabsichtigte Ausführung ohne ausdrückliche Bestätigung.
@@ -93,28 +102,28 @@ Bei intelligentem Sortieren sollte zuerst die Vorschau geprüft werden. Das **Co
 ```bash
 chmod +x datei_sortieren.sh
 
-./datei_sortieren.sh ~/Downloads
-./datei_sortieren.sh ~/Downloads --dry-run
-./datei_sortieren.sh ~/Downloads --nach-datum
-./datei_sortieren.sh ~/Downloads --unterordner
-./datei_sortieren.sh ~/Downloads --undo
-./datei_sortieren.sh ~/Downloads --duplikate
+bash datei_sortieren.sh ~/Downloads
+bash datei_sortieren.sh ~/Downloads --dry-run
+bash datei_sortieren.sh ~/Downloads --nach-datum
+bash datei_sortieren.sh ~/Downloads --unterordner
+bash datei_sortieren.sh ~/Downloads --undo
+bash datei_sortieren.sh ~/Downloads --duplikate
 
-./datei_sortieren.sh ~/Fotos --profil fotos
-./datei_sortieren.sh ~/Dokumente --profil buero
-./datei_sortieren.sh ~/Projekt --profil entwickler
-./datei_sortieren.sh --profile-list
+bash datei_sortieren.sh ~/Fotos --profil fotos
+bash datei_sortieren.sh ~/Dokumente --profil buero
+bash datei_sortieren.sh ~/Projekt --profil entwickler
+bash datei_sortieren.sh --profile-list
 
-./datei_sortieren.sh ~/Downloads --config meine.txt
-./datei_sortieren.sh ~/Downloads --ignore meine_ignore.txt
+bash datei_sortieren.sh ~/Downloads --config meine.txt
+bash datei_sortieren.sh ~/Downloads --ignore meine_ignore.txt
 
-./datei_sortieren.sh --ordner ~/Downloads ~/Desktop
-./datei_sortieren.sh ~/Downloads --watch --notify
-./datei_sortieren.sh ~/Downloads --cronjob 20:00
-./datei_sortieren.sh --cronjob-list
-./datei_sortieren.sh --cronjob-remove
-./datei_sortieren.sh ~/Downloads --bericht
-./datei_sortieren.sh --help
+bash datei_sortieren.sh --ordner ~/Downloads ~/Desktop
+bash datei_sortieren.sh ~/Downloads --watch --notify
+bash datei_sortieren.sh ~/Downloads --cronjob 20:00
+bash datei_sortieren.sh --cronjob-list
+bash datei_sortieren.sh --cronjob-remove
+bash datei_sortieren.sh ~/Downloads --bericht
+bash datei_sortieren.sh --help
 ```
 
 ## Konfiguration
@@ -127,7 +136,7 @@ Dokumente=pdf doc docx txt
 Code=py js ts sh
 ```
 
-Kategorien werden validiert, damit keine absoluten Pfade, Pfadtrenner oder andere ungültige Kategorienamen als Zielverzeichnisse verwendet werden.
+Kategorien dürfen die Buchstaben A–Z und a–z, Ziffern, Bindestriche und Unterstriche enthalten. Jede Kategorie hat eine Zeile. Weise jede Dateiendung genau einer Kategorie zu. Die Großschreibung der Endung spielt keine Rolle.
 
 Die mitgelieferten Profile verwenden dasselbe Format und werden von der Bash-Engine direkt geladen.
 
@@ -199,15 +208,22 @@ Die Anwendung verändert keine Symlinks als Quelldateien. Cronjob-Pfade werden v
 
 ## Tests
 
-Automatisierte Regressionstests befinden sich unter:
+Unter Linux lässt sich die Testsammlung aus dem Projektordner starten.
 
-```text
-tests/test_regression.sh
+```bash
+bash tests/test_regression.sh
+bash tests/test_phase10_release_hardening.sh
+bash tests/test_recovery.sh
+bash tests/test_cron.sh
+bash tests/test_watch.sh
+python3 tests/test_sorting.py -v
+python3 tests/test_gui_worker.py
 ```
 
-GitHub Actions führt sie bei Pushes auf `main` sowie bei Pull Requests gegen `main` aus.
+Die beiden Python-Tests laufen auch unter Windows mit Git Bash und `python`. Der Cron-Test verwendet einen simulierten Zeitplan. Für den separaten Fenstertest siehe oben.
 
-Der Testumfang umfasst aktuell:
+Die Tests prüfen unter anderem
+
 
 - Bash- und Python-Syntax
 - Standardsortierung
@@ -232,6 +248,7 @@ Datei-Sortierer/
 ├── datei_sortieren.sh
 ├── gui.py
 ├── api.py
+├── intelligent.py
 ├── config.txt
 ├── ignore.txt
 ├── profile/
@@ -239,7 +256,14 @@ Datei-Sortierer/
 │   ├── buero.txt
 │   └── entwickler.txt
 ├── tests/
-│   └── test_regression.sh
+│   ├── test_regression.sh
+│   ├── test_phase10_release_hardening.sh
+│   ├── test_recovery.sh
+│   ├── test_cron.sh
+│   ├── test_watch.sh
+│   ├── test_sorting.py
+│   ├── test_gui_worker.py
+│   └── test_layout.py
 ├── .github/
 │   └── workflows/
 │       └── tests.yml
@@ -254,7 +278,7 @@ Datei-Sortierer/
 - macOS
 - Windows mit Git Bash
 
-Watch-Funktionen und Cronjobs hängen von den jeweiligen Betriebssystemwerkzeugen ab. Unter Windows sollte die Aufgabenplanung für geplante Sortierungen verwendet werden.
+Die Steuerung von Hintergrundprozessen über GUI und API setzt Linux mit `/proc` voraus. Unter Windows und macOS kannst du die Überwachung in Bash mit `bash datei_sortieren.sh ~/Downloads --watch` starten und mit Strg+C beenden. Unter Windows steht die Aufgabenplanung für feste Termine zur Verfügung.
 
 ## Lizenz
 
@@ -274,19 +298,19 @@ Die JSON-API speichert Konfigurationen weiterhin atomar, verwendet dafuer aber e
 
 ## v8.8 Automation
 
-Die JSON-API kann den Watch-Modus als verwalteten Hintergrundprozess starten und kontrollieren. Der Prozess erhält eine eigene Session, schreibt sein Laufzeitprotokoll unter `.datei-sortierer/automation.log` und seinen Zustand unter `.datei-sortierer/automation.json`.
+Unter Linux mit `/proc` kann die JSON-API den Watch-Modus als Hintergrundprozess steuern. Er schreibt sein Protokoll unter `.datei-sortierer/automation.log` und seinen Zustand unter `.datei-sortierer/automation.json`.
 
 Beispiele:
 
 ```bash
-python3 api.py automation-start ~/Downloads --recursive
+python3 api.py automation-start ~/Downloads --recursive --interval 10
 python3 api.py automation-status ~/Downloads
 python3 api.py automation-pause ~/Downloads
 python3 api.py automation-resume ~/Downloads
 python3 api.py automation-stop ~/Downloads
 ```
 
-Die GUI enthält dafür einen eigenen **Automation**-Tab. Der bestehende Sortierkern bleibt unverändert die zentrale Quelle für Sortierentscheidungen.
+Mit `--recursive` (Bash `--unterordner`) erfasst die Überwachung auch Unterordner. Bereits vorhandene Dateien bleiben beim Start der regelmäßigen Prüfung liegen. Die GUI enthält dafür einen eigenen **Automation**-Tab. Der bestehende Sortierkern bleibt unverändert die zentrale Quelle für Sortierentscheidungen.
 
 Die Zustandsdatei enthält nur PID, Status, Zielordner, Optionen und Startzeit. Sie wird mit restriktiven Dateirechten geschrieben und atomar ersetzt.
 

@@ -1,6 +1,6 @@
 #!/bin/bash
 # ============================================
-#  Datei-Sortierer v9.1.0
+#  Datei-Sortierer
 #  Optimierungen gegenüber v7.0:
 #  - $(basename) → ${f##*/}  (84x schneller)
 #  - $(tr lower) → ${v,,}    (47x schneller)
@@ -10,9 +10,9 @@
 #  - | im Dateinamen brach Undo (Tab-Separator)
 # ============================================
 
-# --- tac: macOS Fallback ---
-if ! command -v tac &>/dev/null; then
-  tac() { tail -r -- "$@"; }
+if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); then
+  echo "Datei-Sortierer benötigt Bash ab Version 4.4." >&2
+  exit 2
 fi
 
 # --- Farben ---
@@ -28,6 +28,14 @@ json_escape() {
   STR="${STR//$'\n'/\\n}"
   STR="${STR//$'\r'/\\r}"
   STR="${STR//$'\t'/\\t}"
+  local CTRL ESC CODE
+  while [[ $STR =~ [[:cntrl:]] ]]; do
+    CTRL=${BASH_REMATCH[0]}
+    printf -v CODE '%d' "'$CTRL"
+    (( CODE <= 65535 )) || break
+    printf -v ESC '\\u%04x' "$CODE"
+    STR="${STR//"$CTRL"/"$ESC"}"
+  done
   printf '%s' "$STR"
 }
 json_event() {
@@ -137,7 +145,7 @@ in_papierkorb() {
 hilfe() {
   echo -e "${CYAN}"
   echo "╔══════════════════════════════════════════════╗"
-  echo "║         Datei-Sortierer v9.1.0                 ║"
+  echo "║         Datei-Sortierer v9.2.1                 ║"
   echo "╚══════════════════════════════════════════════╝"
   echo -e "${RESET}"
   echo "Verwendung:  ./datei_sortieren.sh [ORDNER] [OPTIONEN]"
@@ -210,10 +218,16 @@ i=0; ARGS=("$@")
 while [ $i -lt ${#ARGS[@]} ]; do
   ARG="${ARGS[$i]}"
   if [ -n "$SKIP_NEXT" ]; then
+    if [[ -z $ARG || $ARG == --* ]]; then
+      echo "Fehlender Wert für ${ARGS[i-1]}." >&2
+      exit 2
+    fi
     case $SKIP_NEXT in
-      config)   CONFIGDATEI="$ARG" ;;
+      config)   [[ -f $ARG && -r $ARG ]] || { echo "Konfiguration fehlt: $ARG" >&2; exit 2; }
+                CONFIGDATEI="$ARG" ;;
       intelligent_plan) INTELLIGENT_PLAN="$ARG" ;;
-      ignore)   IGNOREDATEI="$ARG" ;;
+      ignore)   [[ -f $ARG && -r $ARG ]] || { echo "Ignorier-Liste fehlt: $ARG" >&2; exit 2; }
+                IGNOREDATEI="$ARG" ;;
       profil)   PROFIL="$ARG" ;;
       interval)
         if ! [[ "$ARG" =~ ^[0-9]+$ ]] || [ "$ARG" -lt 1 ]; then
@@ -263,33 +277,78 @@ while [ $i -lt ${#ARGS[@]} ]; do
         [[ "$NAECHSTER" == --* ]] && { i=$((i-1)); break; }
         MULTI_ORDNER+=("$NAECHSTER"); i=$((i+1))
       done ;;
+    -*) printf 'Unbekannte Option: %s\n' "$ARG" >&2; exit 2 ;;
     *)
-      if [[ "$ARG" != --* ]]; then
         if [ -d "$ARG" ]; then ZIEL="$ARG"
         else
           echo -e "${ROT}Fehler: Ordner '$ARG' nicht gefunden.${RESET}"
           echo -e "${GELB}Tipp: --help fuer alle Optionen.${RESET}"; exit 1
         fi
-      fi ;;
+        ;;
   esac
   i=$((i+1))
 done
+
+if [[ -n $SKIP_NEXT ]]; then
+  echo "Fehlender Wert für ${ARGS[i-1]}." >&2
+  exit 2
+fi
+if $DRYRUN && { $UNDO || $WATCH || $CRONJOB_REMOVE || [[ -n $CRONJOB_UHRZEIT ]]; }; then
+  echo "Diese Aktion ist mit --dry-run nicht möglich." >&2
+  exit 2
+fi
+if $MULTI_MODUS && { $UNDO || $WATCH || $ZEIG_LOG || $DUPLIKATE || [[ -n $INTELLIGENT_PLAN ]]; }; then
+  echo "--ordner unterstützt nur Sortieren und Vorschau." >&2
+  exit 2
+fi
+
+# Absolute paths keep undo independent of the caller's working directory.
+absoluter_ordner() {
+  (
+    CDPATH='' cd -P -- "$1" || exit 1
+    # Git Bash mounts the same directory under /tmp and /c/Users/...
+    # Store a single drive-based spelling for both CLI and Python callers.
+    local PFAD="$PWD"
+    if [[ $OSTYPE == msys* || ( $OSTYPE == cygwin* && -n $MSYSTEM ) ]]; then
+      PFAD=$(pwd -W) || exit 1
+      if [[ $PFAD == [a-zA-Z]:/* ]]; then
+        local LAUFWERK=${PFAD:0:1}
+        PFAD="/${LAUFWERK,,}${PFAD:2}"
+      fi
+    fi
+    printf '%s.' "$PFAD"
+  )
+}
+ZIEL=$(absoluter_ordner "$ZIEL") || exit 1
+ZIEL=${ZIEL%.}
 
 # ============================================
 #  CRONJOB-ASSISTENT
 # ============================================
 CRONJOB_TAG="# datei-sortierer-managed"
 
+# Read once. Never replace a crontab when listing it failed unexpectedly.
+cron_lesen() {
+  local meldung
+  command -v crontab >/dev/null || { echo "crontab nicht gefunden." >&2; return 1; }
+  meldung=$(LC_ALL=C crontab -l 2>&1) || {
+    if [[ $meldung == "no crontab for "* || $meldung == "crontab: no crontab for "* ]]; then
+      meldung=""
+    else
+      printf '%s\n' "$meldung" >&2
+      return 1
+    fi
+  }
+  CRON_INHALT=$meldung
+}
+
 cronjob_einrichten() {
   local UHRZEIT="$1" ORDNER="$2"
   local STUNDE="${UHRZEIT%%:*}" MINUTE="${UHRZEIT##*:}"
   local SCRIPT_PFAD="$BASIS_DIR/datei_sortieren.sh"
-  # PATCH: Pfad auf druckbare Zeichen ohne Newline beschränken
-  if [[ "$ORDNER" =~ $'\n' ]] || [[ "$ORDNER" =~ $'\r' ]]; then
-    echo -e "${ROT}Fehler: Pfad enthält ungültige Zeichen (Zeilenumbruch).${RESET}"; exit 1
-  fi
-  if [[ "$ORDNER" =~ [^[:print:]] ]]; then
-    echo -e "${ROT}Fehler: Pfad enthält nicht-druckbare Zeichen.${RESET}"; exit 1
+  if [[ "$ORDNER$SCRIPT_PFAD" =~ [^[:print:]] || "$ORDNER$SCRIPT_PFAD" == *%* ]]; then
+    echo "Cron-Pfade müssen druckbar sein und dürfen kein Prozentzeichen enthalten." >&2
+    return 1
   fi
   # Shell-sichere Einzelquotierung: Pfade koennen Sonderzeichen enthalten, ohne Cron-Shell-Syntax zu aktivieren.
   cron_quote() {
@@ -301,51 +360,49 @@ cronjob_einrichten() {
   SCRIPT_QUOTED=$(cron_quote "$SCRIPT_PFAD")
   ORDNER_QUOTED=$(cron_quote "$ORDNER")
   local CRON_CMD="$MINUTE $STUNDE * * * bash $SCRIPT_QUOTED $ORDNER_QUOTED $CRONJOB_TAG"
-  # PATCH: Sicherstellen, dass der Eintrag wirklich nur eine Zeile ist
-  if [[ "$(printf '%s' "$CRON_CMD" | wc -l)" -gt 0 ]]; then
-    if printf '%s' "$CRON_CMD" | grep -q $'\n'; then
-      echo -e "${ROT}Fehler: Cron-Eintrag enthält mehrere Zeilen – Abbruch.${RESET}"; exit 1
-    fi
-  fi
-  # PATCH: Sicherer mktemp ohne unsicheren Fallback
-  local TMP
-  TMP=$(mktemp 2>/dev/null) || { echo -e "${ROT}Fehler: mktemp fehlgeschlagen.${RESET}"; exit 1; }
-  crontab -l 2>/dev/null | grep -Fv "$CRONJOB_TAG" > "$TMP" || true
-  echo "$CRON_CMD" >> "$TMP"
-  crontab "$TMP"; rm -f "$TMP"
-  echo -e "${GRUEN}✓ Cronjob: taeglich um $UHRZEIT Uhr → $ORDNER${RESET}"
-  echo -e "${GELB}  --cronjob-list | --cronjob-remove${RESET}"
+  cron_lesen || return 1
+  local ZEILE
+  {
+    while IFS= read -r ZEILE; do
+      [[ $ZEILE == *" $ORDNER_QUOTED $CRONJOB_TAG" ]] && continue
+      printf '%s\n' "$ZEILE"
+    done < <(printf '%s' "$CRON_INHALT"; [[ -z $CRON_INHALT ]] || echo)
+    printf '%s\n' "$CRON_CMD"
+  } | crontab - || return 1
+  echo "Cronjob eingerichtet: $UHRZEIT Uhr für $ORDNER"
+  json_event "cronjob" status "ok" message "Täglich um $UHRZEIT Uhr für $ORDNER"
 }
 
 if [ -n "$CRONJOB_UHRZEIT" ]; then
-  command -v crontab &>/dev/null || { echo -e "${ROT}crontab nicht gefunden.${RESET}"; exit 1; }
-  [ "$ZIEL" = "." ] && ZIEL="$(pwd)"
-  [ -d "$ZIEL" ] || { echo -e "${ROT}Ordner nicht gefunden: $ZIEL${RESET}"; exit 1; }
-  cronjob_einrichten "$CRONJOB_UHRZEIT" "$ZIEL"; exit 0
+  cronjob_einrichten "$CRONJOB_UHRZEIT" "$ZIEL"
+  exit $?
 fi
 
-if $CRONJOB_LIST; then
-  echo -e "${CYAN}── Geplante Sortierungen ──${RESET}"
-  GEFUNDEN=0
+if $CRONJOB_LIST || $CRONJOB_REMOVE; then
+  cron_lesen || exit 1
+  ANZAHL=0
+  BEHALTEN=()
   while IFS= read -r ZEILE; do
-    [[ "$ZEILE" != *"$CRONJOB_TAG"* ]] && continue
-    MIN=$(echo "$ZEILE" | awk '{print $1}')
-    STD=$(echo "$ZEILE" | awk '{print $2}')
-    ORD=$(echo "$ZEILE" | awk -F'"' '{print $(NF-1)}')
-    printf "  ${GRUEN}%02d:%02d Uhr${RESET}  →  %s\n" "$STD" "$MIN" "$ORD"
-    GEFUNDEN=$((GEFUNDEN+1))
-  done < <(crontab -l 2>/dev/null)
-  [ $GEFUNDEN -eq 0 ] && echo -e "  ${GELB}Keine Eintraege.${RESET}"
-  echo -e "${GELB}Neu: --cronjob HH:MM [ORDNER]${RESET}"; exit 0
-fi
-
-if $CRONJOB_REMOVE; then
-  # PATCH M4: Kein unsicherer /tmp-Fallback mehr
-  TMP=$(mktemp 2>/dev/null) || { echo -e "${ROT}Fehler: mktemp fehlgeschlagen.${RESET}"; exit 1; }
-  ANZAHL=$(crontab -l 2>/dev/null | grep -Fc "$CRONJOB_TAG" || echo 0)
-  crontab -l 2>/dev/null | grep -Fv "$CRONJOB_TAG" > "$TMP" || true
-  crontab "$TMP"; rm -f "$TMP"
-  echo -e "${GRUEN}$ANZAHL Cronjob(s) entfernt.${RESET}"; exit 0
+    if [[ $ZEILE != *" $CRONJOB_TAG" ]]; then
+      BEHALTEN+=("$ZEILE")
+      continue
+    fi
+    ANZAHL=$((ANZAHL+1))
+    if $CRONJOB_LIST; then
+      read -r MIN STD REST <<< "$ZEILE"
+      INFO="$STD:$MIN Uhr  ${REST% "$CRONJOB_TAG"}"
+      printf '%s\n' "$INFO"
+      json_event "cronjob" status "ok" message "$INFO"
+    fi
+  done <<< "$CRON_INHALT"
+  if $CRONJOB_REMOVE && ((ANZAHL)); then
+    { if ((${#BEHALTEN[@]})); then printf '%s\n' "${BEHALTEN[@]}"; fi; } | crontab - || exit 1
+  fi
+  INFO="$ANZAHL geplante Sortierung(en)"
+  $CRONJOB_REMOVE && INFO+=" entfernt"
+  echo "$INFO"
+  json_event "summary" status "ok" message "$INFO"
+  exit 0
 fi
 
 # ============================================
@@ -353,6 +410,7 @@ fi
 # ============================================
 profil_laden() {
   local NAME="$1"
+  [[ $NAME =~ ^[a-zA-Z0-9_-]+$ ]] || { echo "Ungültiger Profilname." >&2; exit 2; }
   local PFAD="$BASIS_DIR/profile/${NAME}.txt"
   if [ -f "$PFAD" ]; then
     CONFIGDATEI="$PFAD"; echo -e "${CYAN}Profil: $NAME${RESET}"
@@ -383,7 +441,8 @@ fi
 # ============================================
 IGNORE_LISTE=()
 if [ -f "$IGNOREDATEI" ]; then
-  while IFS= read -r ZEILE; do
+  while IFS= read -r ZEILE || [[ -n $ZEILE ]]; do
+    ZEILE=${ZEILE%$'\r'}
     [[ "$ZEILE" =~ ^# || -z "${ZEILE// }" ]] && continue
     IGNORE_LISTE+=("$ZEILE")
   done < "$IGNOREDATEI"
@@ -398,6 +457,21 @@ ist_ignoriert() {
   return 1
 }
 
+ordner_ignoriert() {
+  local REST="$1"
+  while [[ $REST == */* ]]; do
+    ist_ignoriert "${REST%%/*}/" && return 0
+    REST=${REST#*/}
+  done
+  return 1
+}
+
+# Stop only between files. Finish the journal for every completed move.
+abbruch_angefordert() {
+  [[ -n $DATEI_SORTIERER_STOP && -f $DATEI_SORTIERER_STOP ]] || return 1
+  ABBRUCH=true
+}
+
 # ============================================
 #  KATEGORIEN LADEN  (OPT: EXT_MAP für O(1))
 # ============================================
@@ -407,24 +481,38 @@ laden_kategorien() {
 
   if [ -f "$CONFIGDATEI" ]; then
     echo -e "${CYAN}Konfiguration: ${CONFIGDATEI##*/}${RESET}"
-    while IFS='=' read -r KAT ENDUNGEN; do
-      [[ "$KAT" =~ ^# || -z "${KAT// }" ]] && continue
-      KAT="${KAT// /}"
-      if [ -z "$KAT" ] || [[ "$KAT" == *"/"* || "$KAT" == *"\\"* || "$KAT" == "." || "$KAT" == ".." || "$KAT" =~ [^[:print:]] ]]; then
-        echo -e "${ROT}Fehler: Ungueltiger Kategoriename in ${CONFIGDATEI##*/}: '$KAT'${RESET}" >&2
-        continue
+    local ZEILE KAT ENDUNGEN EXT
+    while IFS= read -r ZEILE || [[ -n $ZEILE ]]; do
+      ZEILE=${ZEILE%$'\r'}
+      [[ $ZEILE =~ ^[[:space:]]*(#|$) ]] && continue
+      if [[ ! $ZEILE =~ ^[[:space:]]*([a-zA-Z0-9_-]+)[[:space:]]*=(.*)$ ]]; then
+        echo "Ungültige Kategorie in $CONFIGDATEI." >&2
+        exit 2
       fi
-      [ -n "$KAT" ] && KATEGORIEN["$KAT"]="$ENDUNGEN"
+      KAT=${BASH_REMATCH[1]}
+      ENDUNGEN=${BASH_REMATCH[2]}
+      if [[ -n ${KATEGORIEN[$KAT]+x} || ! $ENDUNGEN =~ [^[:space:]] ]]; then
+        echo "Leere oder doppelte Kategorie: $KAT" >&2
+        exit 2
+      fi
+      KATEGORIEN["$KAT"]="$ENDUNGEN"
     done < "$CONFIGDATEI"
-    [ ${#KATEGORIEN[@]} -eq 0 ] && _lade_standard_kategorien
+    ((${#KATEGORIEN[@]})) || { echo "Keine Kategorien in $CONFIGDATEI." >&2; exit 2; }
   else
     echo -e "${GELB}Keine config.txt – Standard-Kategorien.${RESET}"
     _lade_standard_kategorien
   fi
 
   # OPT: Lookup-Tabelle einmalig aufbauen
+  local -a WERTE
   for KAT in "${!KATEGORIEN[@]}"; do
-    for EXT in ${KATEGORIEN[$KAT]}; do
+    read -r -a WERTE <<< "${KATEGORIEN[$KAT]}"
+    for EXT in "${WERTE[@]}"; do
+      EXT=${EXT,,}
+      if [[ ! $EXT =~ ^[a-z0-9]+$ ]] || [[ -n ${EXT_MAP[$EXT]+x} && ${EXT_MAP[$EXT]} != "$KAT" ]]; then
+        echo "Ungültige oder mehrdeutige Dateiendung: $EXT" >&2
+        exit 2
+      fi
       EXT_MAP["$EXT"]="$KAT"
     done
   done
@@ -469,10 +557,13 @@ log_schreiben() {
 
 journal_validieren() {
   local LOGDATEI="$1"
-  [ -f "$LOGDATEI" ] || return 0
-  local -a FELDER=()
-  mapfile -d '' -t FELDER < "$LOGDATEI" 2>/dev/null || return 1
-  [ $(( ${#FELDER[@]} % 3 )) -eq 0 ]
+  [[ ! -L $LOGDATEI && -f $LOGDATEI ]] || return 1
+  local FELD ANZAHL=0
+  while IFS= read -r -d '' FELD; do
+    [[ -n $FELD ]] || return 1
+    ((ANZAHL+=1))
+  done < "$LOGDATEI" || return 1
+  [[ -z $FELD ]] && (( ANZAHL % 3 == 0 ))
 }
 
 journal_lesen_pfad() {
@@ -514,16 +605,19 @@ journal_commit() {
 # manipulierte Pfade oder Kategorienamen aus config.txt
 html_escape() {
   local STR="$1"
-  STR="${STR//&/&amp;}"
-  STR="${STR//</&lt;}"
-  STR="${STR//>/&gt;}"
-  STR="${STR//\"/&quot;}"
-  echo "$STR"
+  STR="${STR//&/\&amp;}"
+  STR="${STR//</\&lt;}"
+  STR="${STR//>/\&gt;}"
+  STR="${STR//\"/\&quot;}"
+  printf '%s' "$STR"
 }
 
 bericht_schreiben() {
   local ORDNER="$1"
-  local DATEI="${BERICHT_DATEI:-$ORDNER/sortier_bericht_$(date +%Y%m%d_%H%M).html}"
+  local DATEI="${BERICHT_DATEI:-$ORDNER/sortier_bericht_$(date +%Y%m%d_%H%M%S).html}"
+  if [[ -z $BERICHT_DATEI && ( -e $DATEI || -L $DATEI ) ]]; then
+    DATEI="${DATEI%.html}_$(unique_suffix).html"
+  fi
   local ENDE GESAMT KAT_HTML="" MAX=1 K ANZ PCT
 
   ENDE=$(date '+%d.%m.%Y %H:%M:%S')
@@ -543,6 +637,8 @@ bericht_schreiben() {
     KAT_HTML+="<span class='count'>${ANZ}x</span></div>"
   done
 
+  (set -o noclobber
+  [[ ! -e $DATEI && ! -L $DATEI ]] || exit 1
   cat > "$DATEI" << HTMLEOF
 <!DOCTYPE html>
 <html lang="de">
@@ -576,11 +672,16 @@ bericht_schreiben() {
   <div class="card"><div class="num lila">$GESAMT</div><div class="lbl">Gesamt</div></div>
 </div>
 <div class="section"><h2>📊 Kategorien</h2>$KAT_HTML</div>
-<div class="meta">Start: $BERICHT_START &nbsp;|&nbsp; Ende: $ENDE &nbsp;|&nbsp; v9.1.0</div>
+<div class="meta">Start: $BERICHT_START &nbsp;|&nbsp; Ende: $ENDE &nbsp;|&nbsp; v9.2.1</div>
 </body></html>
 HTMLEOF
-
-  echo -e "${GRUEN}Bericht: $DATEI${RESET}"
+  ) || {
+    echo "Bericht konnte nicht angelegt werden: $DATEI" >&2
+    json_event "report" status "error" message "Bericht konnte nicht angelegt werden: $DATEI"
+    return 1
+  }
+  echo "Bericht: $DATEI"
+  json_event "report" status "ok" message "Bericht: $DATEI"
 }
 
 # ============================================
@@ -629,6 +730,43 @@ datei_unveraendert() {
   [ "$AKTUELL" = "$ERWARTET" ]
 }
 
+# Reject parent traversal, hidden metadata and symlinked directories in
+# external plans and journals. The base is already an absolute path.
+pfad_im_ordner() {
+  local PFAD="$1" BASIS="$2" REST TEIL
+  [[ $PFAD == "$BASIS"/* ]] || return 1
+  REST=${PFAD#"$BASIS"/}
+  while [[ $REST == */* ]]; do
+    TEIL=${REST%%/*}
+    [[ -n $TEIL && $TEIL != .* && ! -L "$BASIS/$TEIL" ]] || return 1
+    BASIS="$BASIS/$TEIL"
+    REST=${REST#*/}
+  done
+  [[ -n $REST && $REST != .* ]]
+}
+
+# GNU mv -n also returns success when it skipped an existing file.
+verschiebe_frei() {
+  local VON="$1" NACH="$2"
+  [[ ! -e $NACH && ! -L $NACH ]] || return 1
+  if [[ $OS_TYP == macos ]]; then
+    mv -n -- "$VON" "$NACH" || return 1
+  else
+    mv -nT -- "$VON" "$NACH" || return 1
+  fi
+  [[ ! -e $VON && -f $NACH && ! -L $NACH ]]
+}
+
+kopiere_frei() {
+  local TMP
+  TMP=$(mktemp "${2%/*}/.kopie.XXXXXX") || return 1
+  if cp -p -- "$1" "$TMP" && verschiebe_frei "$TMP" "$2"; then
+    return 0
+  fi
+  rm -f -- "$TMP"
+  return 1
+}
+
 # ============================================
 #  DATEI SORTIEREN  (OPT: keine Subshells mehr)
 # ============================================
@@ -662,159 +800,77 @@ sortiere_datei() {
     echo -e "${GELB}IGNORIERT: $DATEINAME${RESET}"; return 2
   fi
 
-  # Datum-Modus
-  if [ "$DATUM_FLAG" = "true" ]; then
-    local TS JAHR MONAT_NR MONAT ZIELORDNER ZIELDATEI
+  local KATEGORIE="$PLAN_KATEGORIE" ENDUNG="" RET=0
+  if [[ $DATUM_FLAG == true ]]; then
+    local TS JAHR MONAT_NR
     TS=$(get_timestamp "$DATEI")
     JAHR=$(datum_aus_ts "$TS" '+%Y')
     MONAT_NR=$(datum_aus_ts "$TS" '+%m')
-    MONAT=$(monat_name "$MONAT_NR")
-    JAHR="${JAHR:-$(date '+%Y')}"
-    [[ "$JAHR" == "1970" ]] && JAHR=$(date '+%Y')
-    MONAT="${MONAT:-Unbekannt}"
-    ZIELORDNER="$ZIEL_BASIS/$JAHR/$MONAT"
-    ZIELDATEI="$ZIELORDNER/$DATEINAME"
-    [ -e "$ZIELDATEI" ] && {
-      if [[ "$DATEINAME" == *.* ]]; then
-        ZIELDATEI="$ZIELORDNER/${DATEINAME%.*}_$(unique_suffix).${DATEINAME##*.}"
-      else
-        ZIELDATEI="$ZIELORDNER/${DATEINAME}_$(unique_suffix)"
-      fi
-    }
-    if [ "$DRYRUN_FLAG" = "true" ]; then
-      echo -e "${BLAU}VORSCHAU: $DATEINAME  ->  $JAHR/$MONAT/${RESET}"
-      json_event "preview" source "$DATEI" destination "$ZIELDATEI" category "$JAHR/$MONAT" status "planned"
-    else
-      zielordner_sicher "$ZIELORDNER" || return 3
-      datei_unveraendert "$DATEI" "$QUELLE_SIG" || {
-        echo -e "${ROT}Fehler: Quelldatei wurde waehrend der Verarbeitung veraendert oder ersetzt.${RESET}" >&2
-        json_event "move" source "$DATEI" status "error" message "source changed during operation"
-        return 3
-      }
-      ordner_anlegen "$ZIELORDNER" 2>/dev/null || { echo -e "${ROT}Fehler mkdir: $ZIELORDNER${RESET}"; return 3; }
-      if $KOPIEREN; then
-        cp -- "$DATEI" "$ZIELDATEI" 2>/dev/null
-      else
-        mv -- "$DATEI" "$ZIELDATEI" 2>/dev/null
-      fi
-      if [ $? -eq 0 ]; then
-        if ! $KOPIEREN; then
-          if [ -L "$ZIELDATEI" ] || ! [ -f "$ZIELDATEI" ]; then
-            echo -e "${ROT}Fehler: Ziel wurde unerwartet ersetzt oder ist keine regulaere Datei.${RESET}" >&2
-            return 3
-          fi
-          if ! log_schreiben "$LOGDATEI_PFAD" "$DATEI" "$ZIELDATEI" "$DATUM_LOG"; then
-            echo -e "${ROT}Fehler: Undo-Journal konnte nicht geschrieben werden – Rollback.${RESET}" >&2
-            mv -- "$ZIELDATEI" "$DATEI" 2>/dev/null || true
-            return 3
-          fi
-        fi
-        local PFEIL="->"; $KOPIEREN && PFEIL="=>"
-        echo -e "${GRUEN}OK: $DATEINAME  $PFEIL  $JAHR/$MONAT/${RESET}"
-        json_event "move" source "$DATEI" destination "$ZIELDATEI" category "$JAHR/$MONAT" status "ok"
-        BERICHT_KATEGORIEN["$JAHR/$MONAT"]=$(( ${BERICHT_KATEGORIEN["$JAHR/$MONAT"]:-0} + 1 ))
-      else
-        echo -e "${ROT}Fehler: $DATEINAME${RESET}"; return 3
-      fi
+    [[ -n $JAHR && $JAHR != 1970 ]] || JAHR=$(date '+%Y')
+    KATEGORIE="$JAHR/$(monat_name "$MONAT_NR")"
+  elif [[ -z $KATEGORIE && $DATEINAME == *.* ]]; then
+    ENDUNG=${DATEINAME##*.}
+    ENDUNG=${ENDUNG,,}
+    if [[ -n $ENDUNG ]]; then
+      KATEGORIE=${EXT_MAP[$ENDUNG]:-}
     fi
-    return 0
+  fi
+  if [[ -z $KATEGORIE ]]; then
+    KATEGORIE=Sonstiges
+    RET=1
   fi
 
-  # OPT: ${,,} statt $(echo ... | tr), EXT_MAP O(1) statt Doppelschleife
-  local ENDUNG_KLEIN=""
-  [[ "$DATEINAME" == *.* ]] && ENDUNG_KLEIN="${DATEINAME##*.}" && ENDUNG_KLEIN="${ENDUNG_KLEIN,,}"
-
-  local KATEGORIE="${PLAN_KATEGORIE:-${EXT_MAP[$ENDUNG_KLEIN]:-}}"
-
-  if [ -n "$KATEGORIE" ]; then
-    local ZIELORDNER="$ZIEL_BASIS/$KATEGORIE"
-    local ZIELDATEI="$ZIELORDNER/$DATEINAME"
-    [ -e "$ZIELDATEI" ] && {
-      if [[ "$DATEINAME" == *.* ]]; then
-        ZIELDATEI="$ZIELORDNER/${DATEINAME%.*}_$(unique_suffix).$ENDUNG_KLEIN"
-      else
-        ZIELDATEI="$ZIELORDNER/${DATEINAME}_$(unique_suffix)"
-      fi
-    }
-    if [ "$DRYRUN_FLAG" = "true" ]; then
-      echo -e "${BLAU}VORSCHAU: $DATEINAME  ->  $KATEGORIE/${RESET}"
-      json_event "preview" source "$DATEI" destination "$ZIELDATEI" category "$KATEGORIE" status "planned"
-    else
-      zielordner_sicher "$ZIELORDNER" || return 3
-      datei_unveraendert "$DATEI" "$QUELLE_SIG" || {
-        echo -e "${ROT}Fehler: Quelldatei wurde waehrend der Verarbeitung veraendert oder ersetzt.${RESET}" >&2
-        json_event "move" source "$DATEI" status "error" message "source changed during operation"
-        return 3
-      }
-      ordner_anlegen "$ZIELORDNER" 2>/dev/null || { echo -e "${ROT}Fehler mkdir: $ZIELORDNER${RESET}"; return 3; }
-      if $KOPIEREN; then
-        cp -- "$DATEI" "$ZIELDATEI" 2>/dev/null
-      else
-        mv -- "$DATEI" "$ZIELDATEI" 2>/dev/null
-      fi
-      if [ $? -eq 0 ]; then
-        if ! $KOPIEREN; then
-          if [ -L "$ZIELDATEI" ] || ! [ -f "$ZIELDATEI" ]; then
-            echo -e "${ROT}Fehler: Ziel wurde unerwartet ersetzt oder ist keine regulaere Datei.${RESET}" >&2
-            return 3
-          fi
-          if ! log_schreiben "$LOGDATEI_PFAD" "$DATEI" "$ZIELDATEI" "$DATUM_LOG"; then
-            echo -e "${ROT}Fehler: Undo-Journal konnte nicht geschrieben werden – Rollback.${RESET}" >&2
-            mv -- "$ZIELDATEI" "$DATEI" 2>/dev/null || true
-            return 3
-          fi
-        fi
-        local PFEIL="->"; $KOPIEREN && PFEIL="=>"
-        echo -e "${GRUEN}OK: $DATEINAME  $PFEIL  $KATEGORIE/${RESET}"
-        json_event "move" source "$DATEI" destination "$ZIELDATEI" category "$KATEGORIE" status "ok"
-        BERICHT_KATEGORIEN["$KATEGORIE"]=$(( ${BERICHT_KATEGORIEN["$KATEGORIE"]:-0} + 1 ))
-      else
-        echo -e "${ROT}Fehler: $DATEINAME${RESET}"; return 3
-      fi
-    fi
-    return 0
-  fi
-
-  # Sonstiges
-  local ZIELORDNER="$ZIEL_BASIS/Sonstiges"
+  local ZIELORDNER="$ZIEL_BASIS/$KATEGORIE"
   local ZIELDATEI="$ZIELORDNER/$DATEINAME"
-  [ -e "$ZIELDATEI" ] && ZIELDATEI="$ZIELORDNER/${DATEINAME%.*}_$(unique_suffix)${DATEINAME#${DATEINAME%.*}}"
-  if [ "$DRYRUN_FLAG" = "true" ]; then
-    echo -e "${GELB}VORSCHAU: $DATEINAME  ->  Sonstiges/${RESET}"
-    json_event "preview" source "$DATEI" destination "$ZIELDATEI" category "Sonstiges" status "planned"
-  else
-    zielordner_sicher "$ZIELORDNER" || return 3
-    datei_unveraendert "$DATEI" "$QUELLE_SIG" || {
-      echo -e "${ROT}Fehler: Quelldatei wurde waehrend der Verarbeitung veraendert oder ersetzt.${RESET}" >&2
-      json_event "move" source "$DATEI" status "error" message "source changed during operation"
-      return 3
-    }
-    ordner_anlegen "$ZIELORDNER" 2>/dev/null || return 3
-    if $KOPIEREN; then
-      cp -- "$DATEI" "$ZIELDATEI" 2>/dev/null
-    else
-      mv -- "$DATEI" "$ZIELDATEI" 2>/dev/null
-    fi
-    if [ $? -eq 0 ]; then
-      if ! $KOPIEREN; then
-        if [ -L "$ZIELDATEI" ] || ! [ -f "$ZIELDATEI" ]; then
-          echo -e "${ROT}Fehler: Ziel wurde unerwartet ersetzt oder ist keine regulaere Datei.${RESET}" >&2
-          return 3
-        fi
-        if ! log_schreiben "$LOGDATEI_PFAD" "$DATEI" "$ZIELDATEI" "$DATUM_LOG"; then
-          echo -e "${ROT}Fehler: Undo-Journal konnte nicht geschrieben werden – Rollback.${RESET}" >&2
-          mv -- "$ZIELDATEI" "$DATEI" 2>/dev/null || true
-          return 3
-        fi
-      fi
-      echo -e "${GELB}Sonstiges: $DATEINAME${RESET}"
-      json_event "move" source "$DATEI" destination "$ZIELDATEI" category "Sonstiges" status "ok"
-      BERICHT_SONSTIGES=$((BERICHT_SONSTIGES+1))
-    else
-      echo -e "${ROT}Fehler: $DATEINAME${RESET}"; return 3
-    fi
+  # A second recursive pass must not rename its own previous results.
+  [[ "${DATEI%/*}" -ef "$ZIELORDNER" ]] && return 2
+  local STAMM="$DATEINAME" SUFFIX="" NR=0
+  if [[ $DATEINAME == *.* ]]; then
+    STAMM=${DATEINAME%.*}
+    SUFFIX=".${DATEINAME##*.}"
   fi
-  return 1
+  while [[ -e $ZIELDATEI || -L $ZIELDATEI || -n ${VORSCHAU_ZIELE[$ZIELDATEI]+x} ]]; do
+    NR=$((NR+1))
+    ZIELDATEI="$ZIELORDNER/${STAMM}_$NR$SUFFIX"
+  done
+
+  if [[ $DRYRUN_FLAG == true ]]; then
+    VORSCHAU_ZIELE["$ZIELDATEI"]=1
+    printf 'VORSCHAU: %s -> %s\n' "$DATEINAME" "$ZIELDATEI"
+    json_event "preview" source "$DATEI" destination "$ZIELDATEI" category "$KATEGORIE" status "planned"
+    return "$RET"
+  fi
+
+  if ! zielordner_sicher "$ZIELORDNER" || ! ordner_anlegen "$ZIELORDNER"; then
+    json_event "move" source "$DATEI" status "error" message "Zielordner nicht verfügbar: $ZIELORDNER"
+    return 3
+  fi
+  if ! datei_unveraendert "$DATEI" "$QUELLE_SIG"; then
+    echo "Quelldatei wurde während der Verarbeitung verändert." >&2
+    json_event "move" source "$DATEI" status "error" message "source changed during operation"
+    return 3
+  fi
+  local AKTION=verschiebe_frei PFEIL="->"
+  if $KOPIEREN; then AKTION=kopiere_frei; PFEIL="=>"; fi
+  if ! "$AKTION" "$DATEI" "$ZIELDATEI"; then
+    printf 'Fehler: %s -> %s\n' "$DATEI" "$ZIELDATEI" >&2
+    json_event "move" source "$DATEI" destination "$ZIELDATEI" status "error" message "Dateioperation fehlgeschlagen"
+    return 3
+  fi
+  if ! $KOPIEREN && ! log_schreiben "$LOGDATEI_PFAD" "$DATEI" "$ZIELDATEI" "$DATUM_LOG"; then
+    echo "Fehler beim Schreiben des Undo-Journals." >&2
+    verschiebe_frei "$ZIELDATEI" "$DATEI" || printf 'Datei liegt noch unter %s\n' "$ZIELDATEI" >&2
+    json_event "move" source "$DATEI" destination "$ZIELDATEI" status "error" message "Journalfehler"
+    return 3
+  fi
+  printf 'OK: %s %s %s\n' "$DATEINAME" "$PFEIL" "$ZIELDATEI"
+  json_event "move" source "$DATEI" destination "$ZIELDATEI" category "$KATEGORIE" status "ok"
+  if (( RET == 1 )); then
+    BERICHT_SONSTIGES=$((BERICHT_SONSTIGES+1))
+  else
+    BERICHT_KATEGORIEN["$KATEGORIE"]=$(( ${BERICHT_KATEGORIEN["$KATEGORIE"]:-0} + 1 ))
+  fi
+  return "$RET"
 }
 
 # ============================================
@@ -822,8 +878,13 @@ sortiere_datei() {
 # ============================================
 sortiere_ordner() {
   local ORDNER="$1"
+  if $MULTI_MODUS; then
+    ORDNER=$(absoluter_ordner "$1") || return 1
+    ORDNER=${ORDNER%.}
+  fi
+  local -A VORSCHAU_ZIELE=()
   local LOGDATEI="$ORDNER/.sortier_log.txt"
-  local DATUM_LOG VERSCHOBEN=0 SONSTIGES=0 IGNORIERT=0 FEHLER_ANZ=0
+  local DATUM_LOG VERSCHOBEN=0 SONSTIGES=0 IGNORIERT=0 FEHLER_ANZ=0 ABBRUCH=false
   DATUM_LOG=$(date '+%d.%m.%Y %H:%M')
 
   if $DRYRUN; then
@@ -844,20 +905,31 @@ sortiere_ordner() {
   echo "--------------------------------------------"
 
   if [ -n "$INTELLIGENT_PLAN" ]; then
-    if [ ! -f "$INTELLIGENT_PLAN" ]; then
-      echo -e "${ROT}Fehler: Intelligent-Plan nicht gefunden: $INTELLIGENT_PLAN${RESET}" >&2
+    if [[ ! -s $INTELLIGENT_PLAN ]] || ! journal_validieren "$INTELLIGENT_PLAN"; then
+      echo "Ungültiger oder unvollständiger Intelligent-Plan." >&2
       return 1
     fi
     local PLAN_SOURCE PLAN_CATEGORY PLAN_SIG PLAN_RET
-    while IFS= read -r -d "" PLAN_SOURCE && IFS= read -r -d "" PLAN_CATEGORY && IFS= read -r -d "" PLAN_SIG; do
-      case "$PLAN_CATEGORY" in
-        Sonstiges) ;;
-        *) [[ "$PLAN_CATEGORY" =~ ^[A-Za-z0-9_-]+$ ]] || { echo -e "${ROT}Fehler: Ungueltige Plan-Kategorie.${RESET}" >&2; return 1; } ;;
-      esac
-      case "$PLAN_SOURCE" in
-        "$ORDNER"/*) ;;
-        *) echo -e "${ROT}Fehler: Intelligent-Plan verweist ausserhalb des Zielordners.${RESET}" >&2; return 1 ;;
-      esac
+    local -a PLAN
+    local J
+    mapfile -d '' -t PLAN < "$INTELLIGENT_PLAN" || return 1
+    # Check every record before the first move.
+    for ((J=0; J<${#PLAN[@]}; J+=3)); do
+      abbruch_angefordert && break
+      PLAN_SOURCE=${PLAN[J]}
+      if ! pfad_im_ordner "$PLAN_SOURCE" "$ORDNER" ||
+         { ! $UNTERORDNER && [[ ${PLAN_SOURCE%/*} != "$ORDNER" ]]; } ||
+         [[ ! ${PLAN[J+1]} =~ ^[A-Za-z0-9_-]+$ ]] ||
+         ! datei_unveraendert "$PLAN_SOURCE" "${PLAN[J+2]}"; then
+        echo "Ungültiger oder veralteter Intelligent-Plan." >&2
+        return 1
+      fi
+    done
+    for ((J=0; J<${#PLAN[@]}; J+=3)); do
+      abbruch_angefordert && break
+      PLAN_SOURCE=${PLAN[J]}
+      PLAN_CATEGORY=${PLAN[J+1]}
+      PLAN_SIG=${PLAN[J+2]}
       sortiere_datei "$PLAN_SOURCE" "$ORDNER" "$DRYRUN" "${LOGDATEI}.pending" "$NACH_DATUM" "$DATUM_LOG" "$PLAN_CATEGORY" "$PLAN_SIG"
       PLAN_RET=$?
       case $PLAN_RET in
@@ -866,7 +938,7 @@ sortiere_ordner() {
         2) IGNORIERT=$((IGNORIERT+1)); BERICHT_IGNORIERT=$((BERICHT_IGNORIERT+1)) ;;
         3) FEHLER_ANZ=$((FEHLER_ANZ+1)); BERICHT_FEHLER=$((BERICHT_FEHLER+1)) ;;
       esac
-    done < "$INTELLIGENT_PLAN"
+    done
   elif $UNTERORDNER; then
     # Snapshot der Quellen erstellen, damit neu angelegte Zielverzeichnisse
     # nicht waehrend desselben Laufs erneut verarbeitet werden.
@@ -875,10 +947,16 @@ sortiere_ordner() {
       echo -e "${ROT}Fehler: Snapshot-Datei konnte nicht erstellt werden.${RESET}"
       return 1
     }
-    find "$ORDNER" -type f -not -name ".sortier_log.txt" -print0 > "$SNAPSHOT" 2>/dev/null
+    if ! find "$ORDNER" -mindepth 1 -type d -name '.*' -prune -o -type f ! -name '.*' -print0 > "$SNAPSHOT"; then
+      rm -f -- "$SNAPSHOT"
+      return 1
+    fi
     while IFS= read -r -d '' DATEI; do
-      local DATEINAME="${DATEI##*/}"
-      [ "$DATEINAME" = ".sortier_log.txt" ] && continue
+      abbruch_angefordert && break
+      if ordner_ignoriert "${DATEI#"$ORDNER"/}"; then
+        IGNORIERT=$((IGNORIERT+1))
+        continue
+      fi
       local RET
       sortiere_datei "$DATEI" "$ORDNER" "$DRYRUN" "${LOGDATEI}.pending" "$NACH_DATUM" "$DATUM_LOG"
       RET=$?
@@ -893,6 +971,7 @@ sortiere_ordner() {
   else
     shopt -s nullglob
     for DATEI in "$ORDNER"/*; do
+      abbruch_angefordert && break
       [ -f "$DATEI" ] || continue
       local RET
       sortiere_datei "$DATEI" "$ORDNER" "$DRYRUN" "${LOGDATEI}.pending" "$NACH_DATUM" "$DATUM_LOG"
@@ -911,6 +990,12 @@ sortiere_ordner() {
   if $DRYRUN; then
     echo -e "${BLAU}Vorschau: $VERSCHOBEN sortiert, $SONSTIGES Sonstiges, $IGNORIERT ignoriert.${RESET}"
   else
+    if $ABBRUCH; then
+      journal_commit "$LOGDATEI" || return 1
+      echo "Sortierung abgebrochen."
+      json_event "summary" status "cancelled" message "Abgebrochen. Bereits verschobene Dateien stehen im Undo-Journal."
+      return 130
+    fi
     echo -e "${GRUEN}Fertig! $VERSCHOBEN sortiert, $SONSTIGES Sonstiges, $IGNORIERT ignoriert.${RESET}"
     [ $FEHLER_ANZ -gt 0 ] && echo -e "${ROT}Fehler: $FEHLER_ANZ${RESET}"
     echo -e "${GELB}Tipps: --undo | --log | --watch | --bericht${RESET}"
@@ -920,7 +1005,10 @@ sortiere_ordner() {
     }
     # Bericht nur im Einzel-Modus hier; Multi-Modus ruft bericht_schreiben separat auf
     if $BERICHT && ! $MULTI_MODUS; then
-      bericht_schreiben "$ORDNER"
+      bericht_schreiben "$ORDNER" || return 1
+    fi
+    if $NOTIFY; then
+      sende_notification "Datei-Sortierer" "$((VERSCHOBEN+SONSTIGES)) verarbeitet, $FEHLER_ANZ Fehler"
     fi
   fi
 
@@ -947,10 +1035,14 @@ if $MULTI_MODUS; then
       echo -e "${ROT}'$ORDNER' nicht gefunden.${RESET}"; FEHLER=$((FEHLER+1)); continue
     fi
     echo -e "${MAGENTA}── $ORDNER ──${RESET}"
-    sortiere_ordner "$ORDNER"; echo ""
+    sortiere_ordner "$ORDNER" || FEHLER=$((FEHLER+1))
+    echo ""
   done
   echo -e "${CYAN}Abgeschlossen. Fehler: $FEHLER${RESET}"
-  $BERICHT && bericht_schreiben "${MULTI_ORDNER[0]}"
+  if $BERICHT && ! $DRYRUN; then
+    bericht_schreiben "${MULTI_ORDNER[0]}" || exit 1
+  fi
+  (( FEHLER == 0 )) || exit 1
   exit 0
 fi
 
@@ -963,18 +1055,20 @@ LOGDATEI="$ZIEL/.sortier_log.txt"
 # ============================================
 #  WATCH-MODUS
 # ============================================
-watch_signatur() {
-  local DATEI="$1"
-  stat -c '%s:%Y' "$DATEI" 2>/dev/null ||
-    stat -f '%z:%m' "$DATEI" 2>/dev/null ||
-    echo unknown
+watch_dateien() {
+  if $UNTERORDNER; then
+    find "$ZIEL" -mindepth 1 -type d -name '.*' -prune -o -type f ! -name '.*' -print0
+  else
+    find "$ZIEL" -mindepth 1 -maxdepth 1 -type f ! -name '.*' -print0
+  fi
 }
 
 watch_verarbeite_datei() {
   local DATEI="$1"
   local NAME="${DATEI##*/}"
-  [ -f "$DATEI" ] || return 0
-  [ "$NAME" = ".sortier_log.txt" ] && return 0
+  [[ -f $DATEI && ! -L $DATEI && ! -L $LOGDATEI ]] || return 0
+  pfad_im_ordner "$DATEI" "$ZIEL" || return 0
+  ordner_ignoriert "${DATEI#"$ZIEL"/}" && return 0
   echo -e "${CYAN}[$(date '+%H:%M:%S')] $NAME${RESET}"
   local DATUM_LOG RET
   DATUM_LOG=$(date '+%d.%m.%Y %H:%M')
@@ -986,28 +1080,27 @@ watch_verarbeite_datei() {
 
 watch_polling() {
   echo -e "${GELB}Polling-Modus (alle ${WATCH_INTERVAL}s)${RESET}"; echo ""
-  declare -A BEKANNTE_DATEIEN
-  shopt -s nullglob
-  for DATEI in "$ZIEL"/*; do
-    [ -f "$DATEI" ] && BEKANNTE_DATEIEN["$DATEI"]="$(watch_signatur "$DATEI")"
-  done
-  shopt -u nullglob
+  local DATEI SIGNATUR
+  local -A BEKANNTE_DATEIEN=() AKTUELL=()
+  while IFS= read -r -d '' DATEI; do
+    BEKANNTE_DATEIEN["$DATEI"]="$(datei_signatur "$DATEI")"
+  done < <(watch_dateien)
   echo -e "${CYAN}${#BEKANNTE_DATEIEN[@]} bestehende Datei(en) ignoriert.${RESET}"
 
   while true; do
     sleep "$WATCH_INTERVAL"
-    shopt -s nullglob
-    for DATEI in "$ZIEL"/*; do
-      [ -f "$DATEI" ] || continue
-      [ "${DATEI##*/}" = ".sortier_log.txt" ] && continue
-      SIGNATUR="$(watch_signatur "$DATEI")"
-      if [ -z "${BEKANNTE_DATEIEN[$DATEI]+x}" ] || [ "${BEKANNTE_DATEIEN[$DATEI]}" != "$SIGNATUR" ]; then
+    AKTUELL=()
+    while IFS= read -r -d '' DATEI; do
+      SIGNATUR=$(datei_signatur "$DATEI") || continue
+      if [[ ${BEKANNTE_DATEIEN[$DATEI]:-} != "$SIGNATUR" ]]; then
         watch_verarbeite_datei "$DATEI"
-        BEKANNTE_DATEIEN["$DATEI"]="$(watch_signatur "$DATEI")"
       fi
+      [[ -f $DATEI ]] && AKTUELL["$DATEI"]="$SIGNATUR"
+    done < <(watch_dateien)
+    BEKANNTE_DATEIEN=()
+    for DATEI in "${!AKTUELL[@]}"; do
+      BEKANNTE_DATEIEN["$DATEI"]="${AKTUELL[$DATEI]}"
     done
-    shopt -u nullglob
-    echo -ne "${GELB}.${RESET}"
   done
 }
 
@@ -1017,20 +1110,23 @@ watch_inotify() {
   local LETZTES_EREIGNIS=0
   local RELATIVE EVENT_PATH EVENT_TYPE
 
-  # -m: dauerhaft lauschen, -r: Unterordner mitbeobachten.
-  # Nur Dateien direkt im Wurzelordner werden verarbeitet; Dateien in
-  # Zielkategorien erzeugen dadurch keine Sortierschleife.
+  # Watch nested paths only when requested. The common sorting function
+  # skips files already in their target directory, including our own moves.
   while true; do
     EVENT_PATH=""; EVENT_TYPE=""
     if IFS='|' read -r -t 1 EVENT_PATH EVENT_TYPE; then
       [ -n "$EVENT_PATH" ] || continue
+      if [[ $EVENT_TYPE == *'|'* ]]; then
+        EVENT_PATH+="|${EVENT_TYPE%|*}"
+        EVENT_TYPE=${EVENT_TYPE##*|}
+      fi
       case "$EVENT_TYPE" in
         *CLOSE_WRITE*|*MOVED_TO*|*CREATE*)
           case "$EVENT_PATH" in
             "$ZIEL"/*)
               RELATIVE="${EVENT_PATH#"$ZIEL"/}"
-              [[ "$RELATIVE" == */* ]] && continue
-              [ "${RELATIVE##*/}" = ".sortier_log.txt" ] && continue
+              if ! $UNTERORDNER && [[ "$RELATIVE" == */* ]]; then continue; fi
+              [[ $RELATIVE == .* || $RELATIVE == */.* ]] && continue
               AUSSTEHEND["$EVENT_PATH"]=1
               LETZTES_EREIGNIS=$(date +%s)
               ;;
@@ -1065,6 +1161,8 @@ watch_inotify() {
 }
 
 if $WATCH; then
+  declare -A VORSCHAU_ZIELE=()
+  [[ ! -L $LOGDATEI && ! -s $LOGDATEI.pending ]] || { echo "Journal prüfen." >&2; exit 1; }
   laden_kategorien
   echo -e "${CYAN}╔══════════════════════════════════════════════╗"
   echo -e "║     Watch-Modus – Automatische Sortierung    ║"
@@ -1115,7 +1213,7 @@ if $DUPLIKATE; then
     PATHS[idx]="$DATEI"
     NEXT[idx]=${HASH_MAP[$HASH]:--1}
     HASH_MAP[$HASH]=$idx
-  done < <(find "$ZIEL" -type d \( -name .datei-sortierer -o -path "$ZIEL/Duplikate" \) -prune -o -type f -print0 2>/dev/null)
+  done < <(find "$ZIEL" -mindepth 1 -type d \( -name '.*' -o -path "$ZIEL/Duplikate" \) -prune -o -type f ! -name '.*' -print0 2>/dev/null)
 
   DUPLIKAT_GRUPPEN=0
   for HASH in "${!HASH_MAP[@]}"; do
@@ -1226,6 +1324,9 @@ if $UNDO; then
     ZIEL_DATEI="${JOURNAL_FIELDS[$((J+1))]}"
     DATUM="${JOURNAL_FIELDS[$((J+2))]}"
     [ -z "$QUELLE" ] && continue
+    # Accept legacy relative journals only within the selected directory.
+    [[ $QUELLE == /* ]] || QUELLE="$PWD/${QUELLE#./}"
+    [[ $ZIEL_DATEI == /* ]] || ZIEL_DATEI="$PWD/${ZIEL_DATEI#./}"
     if [ -L "$ZIEL_DATEI" ]; then
       echo -e "${ROT}Symlink als Undo-Quelle abgelehnt: ${ZIEL_DATEI##*/}${RESET}"
       json_event "undo" source "$QUELLE" destination "$ZIEL_DATEI" status "error" message "destination is symlink"
@@ -1234,6 +1335,11 @@ if $UNDO; then
     if [ ! -e "$ZIEL_DATEI" ]; then
       echo -e "${ROT}Nicht vorhanden: ${ZIEL_DATEI##*/}${RESET}"
       json_event "undo" source "$QUELLE" destination "$ZIEL_DATEI" status "error" message "destination missing"
+      FEHLER_UNDO=$((FEHLER_UNDO+1)); continue
+    fi
+    if [[ ! -f $ZIEL_DATEI ]] || ! pfad_im_ordner "$QUELLE" "$ZIEL" || ! pfad_im_ordner "$ZIEL_DATEI" "$ZIEL"; then
+      echo "Ungültiger Pfad im Undo-Journal." >&2
+      json_event "undo" source "$QUELLE" destination "$ZIEL_DATEI" status "error" message "invalid journal path"
       FEHLER_UNDO=$((FEHLER_UNDO+1)); continue
     fi
     if [ -e "$QUELLE" ]; then
@@ -1246,7 +1352,7 @@ if $UNDO; then
       json_event "undo" source "$QUELLE" destination "$ZIEL_DATEI" status "error" message "source path is symlink"
       FEHLER_UNDO=$((FEHLER_UNDO+1)); continue
     fi
-    if mv -n -- "$ZIEL_DATEI" "$QUELLE" 2>/dev/null && [ ! -e "$ZIEL_DATEI" ]; then
+    if verschiebe_frei "$ZIEL_DATEI" "$QUELLE"; then
       RESTORED[$J]=1
       echo -e "${GRUEN}Wiederhergestellt: ${QUELLE##*/}${RESET}"
       json_event "undo" source "$QUELLE" destination "$ZIEL_DATEI" status "ok"
